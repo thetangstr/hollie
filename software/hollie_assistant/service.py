@@ -393,11 +393,13 @@ def build(settings):
     fast = None
     if settings.fast_brain_url:
         from .fast_brain import FastBrain
-        fast = FastBrain(settings.fast_brain_url, settings.fast_brain_connect_s, settings.fast_brain_total_s)
+        fast = FastBrain(settings.fast_brain_url, settings.fast_brain_connect_s, settings.fast_brain_total_s,
+                         token=settings.fast_brain_token)
 
         def warm():  # the Studio server re-reads a new prompt slowly the first time (measured 2.5–5 s)
             t0 = time.monotonic()
-            d = FastBrain(settings.fast_brain_url, settings.fast_brain_connect_s, 15.0).decide('Hello')
+            d = FastBrain(settings.fast_brain_url, settings.fast_brain_connect_s, 15.0,
+                          token=settings.fast_brain_token).decide('Hello')
             log.info('fast brain warm kind=%s s=%.2f', d.kind, time.monotonic()-t0)
         _spawn_thread(warm)
     return Hollie(settings, stt=audio, tts=tts, fast=fast, brain=Brain(settings), calendar=calendar,

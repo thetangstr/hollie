@@ -487,3 +487,18 @@ class FastBrainServiceTests(ServiceBase):
         h._turn("what's the capital of australia", Event(), heard_at=8.5, transcribed_at=9.5)
         line = log.lines[-1]
         self.assertEqual((line['stt_s'], line['brain_s'], line['voice_s'], line['first_sound_s']), (1.0, 0.5, 0.5, 2.0))
+
+
+class OnDayTests(unittest.TestCase):
+    def test_on_day(self):
+        from datetime import date
+        from hollie_assistant.service import _on_day
+        tz = 'America/Los_Angeles'
+        trip = {'all_day': True, 'start': '2026-11-16', 'end': '2026-11-21'}
+        self.assertTrue(_on_day(trip, date(2026, 11, 20), tz))
+        self.assertFalse(_on_day(trip, date(2026, 11, 21), tz))
+        overnight = {'all_day': False, 'start': '2026-11-20T22:00:00-08:00', 'end': '2026-11-21T02:00:00-08:00'}
+        self.assertTrue(_on_day(overnight, date(2026, 11, 21), tz))
+        self.assertFalse(_on_day(overnight, date(2026, 11, 19), tz))
+        utc = {'all_day': False, 'start': '2026-11-21T07:30:00Z', 'end': '2026-11-21T08:30:00Z'}  # 11:30 PM PST on the 20th
+        self.assertTrue(_on_day(utc, date(2026, 11, 20), tz))

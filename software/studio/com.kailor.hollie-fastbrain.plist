@@ -7,8 +7,8 @@
   <array>
     <string>__P__/venv/bin/mlx_lm.server</string>
     <string>--model</string><string>__P__/models/Qwen3.5-9B-4bit</string>
-    <string>--host</string><string>0.0.0.0</string>
-    <string>--port</string><string>18080</string>
+    <string>--host</string><string>127.0.0.1</string>
+    <string>--port</string><string>18081</string>
     <string>--chat-template-args</string><string>{"enable_thinking":false}</string>
     <string>--max-tokens</string><string>160</string>
   </array>

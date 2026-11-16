@@ -28,6 +28,7 @@ class ServiceSettings:
     voice: str = 'af_heart'
     voice_speed: float = 1.0
     fast_brain_url: str = ''
+    fast_brain_token: str = ''  # shared secret for the Studio's gatekeeper
     home_location: str = ''
     big_brain_name: str = 'Gemini'  # spoken in the hand-off line: "Let me check that with Gemini."
     fast_brain_connect_s: float = 0.4

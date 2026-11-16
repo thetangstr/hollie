@@ -66,8 +66,8 @@ def _tool_in_content(text):
 
 
 class FastBrain:
-    def __init__(self, url, connect_s=0.4, total_s=2.5, opener=None):
-        self.url, self.connect_s, self.total_s = url.rstrip('/'), connect_s, total_s
+    def __init__(self, url, connect_s=0.4, total_s=2.5, opener=None, token=''):
+        self.url, self.connect_s, self.total_s, self.token = url.rstrip('/'), connect_s, total_s, token
         self.opener = opener or self._open
 
     def _open(self, request, timeout):
@@ -91,7 +91,8 @@ class FastBrain:
                                                        {'role': 'user', 'content': question}],
                 'tools': TOOLS, 'max_tokens': 160, 'temperature': 0}
         request = Request(self.url+'/v1/chat/completions', data=json.dumps(body).encode(),
-                          headers={'Content-Type': 'application/json'}, method='POST')
+                          headers={'Content-Type': 'application/json',
+                                   **({'Authorization': f'Bearer {self.token}'} if self.token else {})}, method='POST')
         with self.opener(request, self.total_s) as f:
             return json.load(f)['choices'][0]['message']
 
