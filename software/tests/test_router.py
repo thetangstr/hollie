@@ -39,4 +39,4 @@ class MorePhraseTests(unittest.TestCase):
             self.assertEqual(route(t).kind, 'stop', t)
         for t in ['Are you there, Hollie?', 'Are you there Holly', 'Hollie, are you there?']:
             self.assertEqual(route(t).kind, 'status', t)
-        self.assertEqual(route('Can you stop the timer for the oven?').kind, 'general')
+        self.assertEqual(route('Can you stop the timer for the oven?').kind, 'timer')  # not 'stop'

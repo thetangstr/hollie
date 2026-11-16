@@ -22,6 +22,7 @@ from .config import private_write
 from .hearing import HearingLog
 from .devices import CameraError, LevelMeter, MicError, MicStream, grab_frame
 from .router import route
+from .timer import Timer
 from .vad import load_vad
 from .service_config import ServiceSettings
 
@@ -61,6 +62,7 @@ class Hollie:
         self.spoke_until = float('-inf')
         self.fast, self.turn_log = fast, turn_log
         self.last_brain, self.bridge_at = '', None
+        self.timer = Timer(clock, self._timer_done)
         self.busy = False
         self.lock = Lock()
 
@@ -99,6 +101,8 @@ class Hollie:
             return ''
         if r.kind == 'status':
             return PHRASES['status_ok']
+        if r.kind == 'timer':
+            return self.timer.handle(text)
         if r.kind in ('calendar', 'vision'):
             self._shadow(text, r.kind)
         if r.kind == 'calendar':
@@ -222,6 +226,20 @@ class Hollie:
             with self.lock:
                 self.busy = False
             self.set_state('idle')
+
+    def check_timers(self):
+        self.timer.check()
+
+    def _timer_done(self, message):
+        """A timer ran out: chime and say so, even if nobody is talking to Hollie."""
+        def run():
+            _chime(CHIME_START)
+            try:
+                self.tts.speak(message, Event())
+            finally:
+                self.spoke_until = self.clock()
+        log.info('timer done')
+        self.spawn(run)
 
     def check_stop_request(self):
         path = self.settings.stop_request
@@ -362,6 +380,7 @@ def run_forever(settings):
                     log.info('microphone back')
                     hollie.set_state('idle')
                 hollie.check_stop_request()
+                hollie.check_timers()
                 level = meter.feed(chunk)
                 if level is not None:
                     log.info('mic peak_rms=%d', level)

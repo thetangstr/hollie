@@ -372,6 +372,17 @@ class FastBrainServiceTests(ServiceBase):
         h.answer('tell me a joke', Event())
         self.assertEqual(tts.spoken, ['Let me check that with Claude.'])
 
+    def test_timer_is_local_and_announces(self):
+        brain, tts = FakeBrain(), FakeTTS()
+        fast = FakeFast(Decision('answer', 'should not be used'))
+        h = self.make(brain, tts=tts, fast=fast)
+        self.assertEqual(h.answer('Set a timer for 1 minute.', Event()), 'Timer set for 1 minute.')
+        self.assertEqual((brain.calls, fast.asked), ([], []))
+        self.assertEqual(h.last_brain, 'local')
+        self.clock.t += 61
+        h.check_timers()
+        self.assertEqual(tts.spoken, ['Your 1 minute timer is done.'])
+
     def test_turn_logs_stage_timings(self):
         log = FakeTurnLog()
         tts = FakeTTS()

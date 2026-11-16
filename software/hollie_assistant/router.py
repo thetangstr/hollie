@@ -2,6 +2,8 @@
 from dataclasses import dataclass
 import re
 
+from .timer import is_timer_request
+
 FILLER = {'you', 'uh', 'um', 'hmm'}
 STOP = {'stop', 'cancel', 'never mind', 'nevermind', 'be quiet', 'quiet', 'shut up', 'can you stop talking',
         'please stop', 'stop please', 'quiet please', "that's enough", 'shush'}
@@ -32,6 +34,8 @@ def route(text):
         return Route('empty', question=question)
     if t in STOP or bare in STOP or t.startswith(('stop talking', 'stop it')):
         return Route('stop', question=question)
+    if is_timer_request(t):
+        return Route('timer', question=question)
     if t in STATUS or bare in STATUS:
         return Route('status', question=question)
     if any(w in t for w in CALENDAR):
