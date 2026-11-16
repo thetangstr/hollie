@@ -29,6 +29,19 @@ ssh -o BatchMode=yes "$HOST" '
       echo "$H  models/$F.tmp" | shasum -a 256 -c -s && mv models/$F.tmp models/$F
     fi
   done'
+# "Hey Hollie" wake model, served by the existing openWakeWord service via --custom-model-dir
+scp -q "$HERE/models/hey_hollie.tflite" "$HOST:/tmp/hey_hollie.tflite"
+ssh -o BatchMode=yes "$HOST" '
+  set -e
+  mkdir -p ~/voice-stack/wake-models
+  if ! cmp -s /tmp/hey_hollie.tflite ~/voice-stack/wake-models/hey_hollie.tflite; then
+    cp /tmp/hey_hollie.tflite ~/voice-stack/wake-models/hey_hollie.tflite
+    P=~/Library/LaunchAgents/com.smart-home.openwakeword.plist
+    cp -n $P ~/voice-stack/com.smart-home.openwakeword.plist.before-hey-hollie
+    plutil -p $P | grep -q custom-model-dir || /usr/libexec/PlistBuddy -c "Add :ProgramArguments: string --custom-model-dir" -c "Add :ProgramArguments: string /Users/shisan/voice-stack/wake-models" $P
+    launchctl bootout gui/$(id -u)/com.smart-home.openwakeword 2>/dev/null || true; sleep 1
+    launchctl bootstrap gui/$(id -u) $P
+  fi'
 scp -q "$HERE/deploy/com.hollie.voice.plist" "$HOST:Library/LaunchAgents/com.hollie.voice.plist"
 scp -q "$HERE/deploy/hollie-debug.command" "$HOST:hollie-assistant/hollie-debug.command"
 ssh -o BatchMode=yes "$HOST" '

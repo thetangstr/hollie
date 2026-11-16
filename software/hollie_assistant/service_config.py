@@ -19,7 +19,7 @@ class ServiceSettings:
     microphone: str = 'Logitech Webcam C925e'
     camera: str = 'Logitech Webcam C925e'
     ffmpeg: str = '/opt/homebrew/bin/ffmpeg'
-    wake_names: list = field(default_factory=lambda: ['hey_jarvis'])
+    wake_names: list = field(default_factory=lambda: ['hey_hollie'])
     reserve_percent: float = 20.0
     usage_max_age_s: int = 600
     follow_up_s: int = 30

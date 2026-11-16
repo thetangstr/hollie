@@ -11,7 +11,7 @@ class ServiceSettingsTests(unittest.TestCase):
     def test_defaults_validate(self):
         s = ServiceSettings().validate()
         self.assertEqual(s.model, 'gemini-3.8-flash-low')
-        self.assertEqual(s.wake_names, ['hey_jarvis'])
+        self.assertEqual(s.wake_names, ['hey_hollie'])
         self.assertEqual(s.reserve_percent, 20.0)
         self.assertEqual(s.calendar_token_file, s.home/'secrets/calendar-token.json')
 
