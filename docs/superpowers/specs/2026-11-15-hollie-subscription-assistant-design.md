@@ -1,5 +1,7 @@
 # Hollie subscription assistant — goal and design review
 
+> **Superseded 2026-11-15** by [Hollie voice service design](2026-11-15-hollie-voice-service-design.md): always-on wake + router, Antigravity CLI as answer engine. Kept for history.
+
 Status: **Owner approved app-first goal, plan and explicitly started pilot sessions on 2026-11-15. Native goal is active.** This replaces the API-first architecture; it is not a claim that the assistant is deployed.
 
 ## Goal
@@ -20,7 +22,7 @@ Why: use the subscription and its personal Google context, give the robot useful
 
 ## What is known now
 
-- M1 macOS 26.5.2 meets Google's documented Mac OS requirement. Gemini was not found in the checked Applications locations; installation/account login is pending.
+- M1 macOS 26.5.2 meets Google's documented Mac OS requirement. Official Google LLC Gemini 1.144.4.1467 is now installed, signature/notarization verified and visibly launched. Google Accounts chooser is open; owner login and Pro entitlement verification are pending. Receipt: `docs/hardware-checks/gemini-app-2026-11-15/installation.json`.
 - C925e static capture passed: 1280 × 720, 29.62 fps, 356 frames over 12.019 seconds, zero failed reads. Evidence: `docs/hardware-checks/head-camera-2026-11-15/desktop-results.json`. No head motion was tested.
 - Google documents Mac voice dictation, image uploads and window sharing. This is not proof of continuous USB-webcam video, automatic speech output, Calendar access in this particular app/account or custom wake-word operation.
 - Preparatory Calendar, context and local speech code exists in `.worktrees/hollie-assistant/software/`. It has offline checks but no released end-to-end assistant. The old API proxy, budget and Hermes bootstrap are superseded and must not be deployed.
