@@ -175,7 +175,7 @@ class ServiceTests(unittest.TestCase):
         self.assertFalse(h.busy)
         self.assertEqual(tts.spoken, [])
 
-    def test_detection_during_speech_starts_no_turn(self):
+    def test_wake_ignored_while_speaking(self):
         block = Event()
         brain, tts = FakeBrain(), FakeTTS(block=block)
         h = self.make(brain, tts=tts, spawn=lambda fn: Thread(target=fn, daemon=True).start())
@@ -186,13 +186,33 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(h.state, 'speaking')
         cancel = h.current_cancel
         self.assertFalse(h.on_detection())
-        self.assertTrue(cancel.is_set())
+        self.assertFalse(cancel.is_set())
         h.on_utterance('tell me another')
         block.set()
         for _ in range(100):
             if not h.busy: break
             time.sleep(0.01)
         self.assertEqual(len(brain.calls), 1)
+
+    def _spoken_once(self):
+        h = self.make(tts=FakeTTS())
+        self.clock.t = 100.0
+        h._turn('tell me a joke', Event())
+        return h
+
+    def test_wake_ignored_inside_echo_tail(self):
+        h = self._spoken_once()
+        self.clock.t = 101.0
+        self.assertFalse(h.hears_wake(self.clock()))
+        self.assertFalse(h.on_detection())
+        self.assertEqual(h.state, 'idle')
+
+    def test_wake_heard_after_tail(self):
+        h = self._spoken_once()
+        self.clock.t = 102.0
+        self.assertTrue(h.hears_wake(self.clock()))
+        self.assertTrue(h.on_detection())
+        self.assertEqual(h.state, 'listening')
 
     def test_detection_when_idle_collects(self):
         self.assertTrue(self.make().on_detection())

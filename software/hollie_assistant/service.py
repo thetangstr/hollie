@@ -36,6 +36,7 @@ PHRASES = {
 }
 BRAIN_ERRORS = {'quota': 'quota', 'auth': 'auth'}
 WAKE_REFRACTORY_S = 2.0
+ECHO_TAIL_S = 1.5  # ignore wake words this long after Hollie stops talking (her own voice/echo)
 CHIME_START = '/System/Library/Sounds/Tink.aiff'
 CHIME_END = '/System/Library/Sounds/Pop.aiff'
 log = logging.getLogger('hollie')
@@ -52,6 +53,7 @@ class Hollie:
         self.state, self.last_route, self.last_error = 'idle', '', ''
         self.conversation, self.last_answer_at = None, None
         self.current_cancel = None
+        self.spoke_until = float('-inf')
         self.busy = False
         self.lock = Lock()
 
@@ -108,11 +110,13 @@ class Hollie:
         except OSError:
             pass
 
+    def hears_wake(self, now):
+        """False while Hollie is talking and for ECHO_TAIL_S after: the mic hears her own voice."""
+        return self.state != 'speaking' and now >= self.spoke_until + ECHO_TAIL_S
+
     def on_detection(self):
         """Wake word heard. Returns True if the following speech should be captured."""
-        if self.state == 'speaking':
-            if self.current_cancel:
-                self.current_cancel.set()  # best-effort stop while she talks; never starts a turn
+        if not self.hears_wake(self.clock()):
             return False
         if not self.busy:
             self.set_state('listening')
@@ -136,7 +140,10 @@ class Hollie:
             log.info('turn route=%s error=%s', self.last_route, self.last_error or '-')
             if reply and not cancel.is_set():
                 self.set_state('speaking')
-                self.tts.speak(reply, cancel)
+                try:
+                    self.tts.speak(reply, cancel)
+                finally:
+                    self.spoke_until = self.clock()
         except Exception as exc:  # keep the loop alive; report the class only
             self.last_error = type(exc).__name__
             log.warning('turn failed error=%s', self.last_error)
