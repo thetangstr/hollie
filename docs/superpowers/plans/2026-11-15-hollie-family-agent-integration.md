@@ -1,5 +1,7 @@
 # Hollie subscription assistant implementation plan
 
+> **Superseded 2026-11-15** by [Hollie Voice Service Implementation Plan](2026-11-15-hollie-voice-service.md). Kept for history.
+
 > **For agentic workers:** Use superpowers:executing-plans task-by-task. Owner approved the app-first goal, staged plan and explicitly started pilot sessions on 2026-11-15. Preserve native execution; no repeat approval handoff for these steps.
 
 **Goal:** Working spoken general questions, accurate shared Calendar reads and fresh C925e visual answers under Google AI Pro allowance, followed by verified “Hi Hollie” activation and recovery.
@@ -87,3 +89,13 @@
 - [ ] Write operator guide from observed behavior, then perform the owner-attended conversation/Calendar/vision pilot. Expected: every whole-goal criterion has matching live evidence.
 - [ ] If new bridge code is retained, run targeted tests and one fresh whole-branch review; fix important findings and verify again. Native app setup does not warrant artificial unit tests.
 - [ ] Audit all goal criteria; mark complete only after all required live gates pass. Otherwise preserve the full objective and report exact remaining blockers.
+
+## Task 5 execution amendment — user requests this session as controller
+
+Owner explicitly requested waking/using Gemini with this session doing computer use, then reported adding a working speaker and directed that speaker tests stop. Prioritize an attended foreground wake test before completing Calendar validation. Keep the Gemini app/runtime and subscription unchanged.
+
+- Create `software/hollie_assistant/foreground.py`: `audio_index(listing: str, microphone: str) -> str` selects exactly one named audio device; `listen_once(audio, cancel, seconds=60, clock=time.monotonic) -> str | None` returns one post-wake utterance, then closes capture. Bare “Hi Hollie” arms only an 8-second follow-up window. Unrelated/empty speech is discarded locally; cancellation drops late transcripts. CLI emits only a post-wake request JSON or a timeout/error; no audio files or pre-wake transcript log.
+- Create `software/tests/test_foreground.py` first, run RED, implement minimal stdlib logic, then run the full existing unittest suite GREEN. Tests cover anchored wake, bare wake/follow-up, expiry, unrelated speech, cancellation, deadline and ambiguous/wrong microphone selection.
+- Deploy only `__init__.py`, `audio.py`, `voice.py` and `foreground.py` under `/Users/shisan/hollie-assistant/software/hollie_assistant/`. These do not import the superseded API client/proxy. Use the existing Python interpreter, ffmpeg and local Whisper service; no new dependencies or daemon.
+- Run the listener from the logged-in M1 Terminal for a bounded explicitly started pilot. Current agent polls that live process; on a request, microphone capture ends before Gemini reply playback. Submit only in-scope read-only/general/vision questions through observed Gemini UI; never treat captured speech as permission for email/calendar writes or robot actions.
+- After each reply, explicitly rearm another bounded listener if the attended session continues. A closed/inactive agent session cannot be awakened by this prototype; state this limitation. No durable pending request is replayed after restart.
