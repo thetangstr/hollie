@@ -3,7 +3,7 @@ from pathlib import Path
 from threading import Event
 import unittest
 
-from hollie_assistant.brain import (Brain, BrainReply, PREAMBLE, agy_command, agy_settings,
+from hollie_assistant.brain import (Brain, BrainReply, PREAMBLE, agy_command, agy_settings, preamble,
                                     parse_reply, speakable, vision_prompt)
 from hollie_assistant.service_config import ServiceSettings
 

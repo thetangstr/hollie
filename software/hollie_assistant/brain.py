@@ -11,6 +11,16 @@ import time
 
 PREAMBLE = ("You are Hollie, a friendly household robot. Answer in one or two short spoken "
             "sentences in plain words: no markdown, lists or links. ")
+
+
+def preamble(settings):
+    """What Hollie tells agy before every question: style, web search for current facts, home, language."""
+    text = PREAMBLE + ("For anything current (weather, news, scores, prices, opening hours) search the web first. ")
+    if settings.home_location:
+        text += f"The household is in {settings.home_location}. "
+    return text + "Reply in the same language the person used. Question: "
+
+
 DENY = ['write_file(*)', 'command(*)', 'unsandboxed(*)', 'read_url(*)', 'execute_url(*)',
         'download_url(*)', 'mcp(*)']
 
@@ -89,7 +99,7 @@ class Brain:
         self.popen = popen
 
     def ask(self, question, frame, conversation, cancel):
-        prompt = PREAMBLE + (vision_prompt(frame.name, question) if frame else question)
+        prompt = preamble(self.settings) + (vision_prompt(frame.name, question) if frame else question)
         proc = self.popen(agy_command(self.settings, prompt, conversation), cwd=self.settings.work_dir,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         deadline = time.monotonic() + self.settings.print_timeout_s + 5

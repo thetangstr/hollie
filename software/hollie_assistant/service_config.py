@@ -28,6 +28,7 @@ class ServiceSettings:
     voice: str = 'af_heart'
     voice_speed: float = 1.0
     fast_brain_url: str = ''
+    home_location: str = ''
     fast_brain_connect_s: float = 0.4
     fast_brain_total_s: float = 2.5
     debug_keep: int = 200
