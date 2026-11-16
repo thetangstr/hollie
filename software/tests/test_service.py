@@ -1,0 +1,193 @@
+import json
+from pathlib import Path
+import tempfile
+from threading import Event, Thread
+import time
+import unittest
+
+from hollie_assistant.brain import BrainReply
+from hollie_assistant.calendar import CalendarDay
+from hollie_assistant.calendar_speech import local_day
+from hollie_assistant.devices import CameraError
+from hollie_assistant.service import PHRASES, Hollie
+from hollie_assistant.service_config import ServiceSettings
+
+
+class Clock:
+    def __init__(self): self.t = 0.0
+    def __call__(self): return self.t
+
+
+class FakeBrain:
+    def __init__(self, replies=None, gate=None):
+        self.calls, self.replies, self.gate = [], list(replies or []), gate
+        self.frame_existed = None
+    def ask(self, question, frame, conversation, cancel):
+        self.calls.append((question, frame, conversation))
+        if frame is not None: self.frame_existed = frame.exists()
+        if self.gate: self.gate.wait(2)
+        return self.replies.pop(0) if self.replies else BrainReply(True, 'Fine.', 'c1', '')
+
+
+class FakeUsage:
+    def __init__(self, allows=True): self.ok, self.stale = allows, 0
+    def allows(self): return self.ok
+    def mark_stale(self): self.stale += 1
+    def gemini_min(self): return 80.0
+
+
+class FakeCalendar:
+    def __init__(self): self.calls = []
+    def list_day(self, calendar_id, day, tz):
+        self.calls.append((calendar_id, day, tz))
+        return CalendarDay(True, calendar_id, 'Family', day.isoformat(), tz, 'now', [], '')
+
+
+class FakeTTS:
+    def __init__(self, block=None): self.spoken, self.block = [], block
+    def speak(self, text, cancel):
+        self.spoken.append(text)
+        if self.block: self.block.wait(2)
+
+
+class ServiceTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.s = ServiceSettings(home=Path(self.tmp.name), calendar_id='fam')
+        self.s.work_dir.mkdir(parents=True)
+        self.clock = Clock()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def make(self, brain=None, usage=None, camera=None, calendar='default', tts=None, settings=None, spawn=None):
+        def good_camera(dest): dest.write_bytes(b'jpg'); return dest
+        h = Hollie(settings or self.s, stt=None, tts=tts or FakeTTS(), brain=brain or FakeBrain(),
+                   calendar=FakeCalendar() if calendar == 'default' else calendar,
+                   camera=camera or good_camera, usage=usage or FakeUsage(), clock=self.clock,
+                   spawn=spawn or (lambda fn: fn()))
+        return h
+
+    def test_general_uses_brain_and_follow_up(self):
+        brain = FakeBrain([BrainReply(True, 'Canberra.', 'c1', ''), BrainReply(True, 'Yes.', 'c1', ''),
+                           BrainReply(True, 'Ok.', 'c2', '')])
+        h = self.make(brain)
+        self.assertEqual(h.answer('what is the capital of Australia', Event()), 'Canberra.')
+        self.clock.t = 20; h.answer('is it big', Event())
+        self.clock.t = 60; h.answer('tell me a joke', Event())
+        self.assertEqual([c[2] for c in brain.calls], [None, 'c1', None])
+
+    def test_calendar_never_calls_brain(self):
+        brain, cal = FakeBrain(), FakeCalendar()
+        h = self.make(brain, calendar=cal)
+        text = h.answer('what are our plans tomorrow', Event())
+        self.assertEqual(text, "There's nothing on the family calendar tomorrow.")
+        self.assertEqual(cal.calls, [('fam', local_day(1, 'America/Los_Angeles'), 'America/Los_Angeles')])
+        self.assertEqual(brain.calls, [])
+
+    def test_calendar_unset(self):
+        h = self.make(settings=ServiceSettings(home=Path(self.tmp.name)), calendar=None)
+        self.assertEqual(h.answer("what's on the calendar", Event()), PHRASES['calendar_unset'])
+
+    def test_vision_grabs_frame_then_deletes_it(self):
+        brain = FakeBrain()
+        h = self.make(brain)
+        h.answer('what am I holding', Event())
+        frame = brain.calls[0][1]
+        self.assertEqual(frame.parent, self.s.work_dir)
+        self.assertTrue(brain.frame_existed)
+        self.assertFalse(frame.exists())
+
+    def test_camera_failure(self):
+        def bad(dest): raise CameraError('camera_unavailable')
+        brain = FakeBrain()
+        h = self.make(brain, camera=bad)
+        self.assertEqual(h.answer('what do you see', Event()), PHRASES['camera'])
+        self.assertEqual(brain.calls, [])
+
+    def test_reserve_blocks_general_and_vision_not_calendar(self):
+        h = self.make(usage=FakeUsage(allows=False))
+        self.assertEqual(h.answer('tell me a joke', Event()), PHRASES['reserve'])
+        self.assertEqual(h.answer('what do you see', Event()), PHRASES['reserve'])
+        self.assertIn('family calendar', h.answer("what's on the calendar today", Event()))
+
+    def test_brain_errors_map_to_phrases(self):
+        for error, phrase in (('quota', 'quota'), ('auth', 'auth'), ('timeout', 'brain_down'),
+                              ('empty', 'brain_down'), ('failed', 'brain_down')):
+            with self.subTest(error=error):
+                usage = FakeUsage()
+                h = self.make(FakeBrain([BrainReply(False, '', '', error)]), usage=usage)
+                self.assertEqual(h.answer('tell me a joke', Event()), PHRASES[phrase])
+                self.assertEqual(h.status()['last_error'], error)
+                self.assertEqual(usage.stale, 1)
+
+    def test_empty_transcript(self):
+        brain = FakeBrain()
+        h = self.make(brain)
+        self.assertEqual(h.answer('you', Event()), PHRASES['didnt_catch'])
+        self.assertEqual(brain.calls, [])
+
+    def test_status_and_stop_words(self):
+        h = self.make()
+        self.assertEqual(h.answer('are you there', Event()), PHRASES['status_ok'])
+        self.assertEqual(h.answer('stop', Event()), '')
+
+    def test_second_wake_while_busy(self):
+        gate = Event()
+        brain, tts = FakeBrain(gate=gate), FakeTTS()
+        h = self.make(brain, tts=tts, spawn=lambda fn: Thread(target=fn, daemon=True).start())
+        h.on_utterance('tell me a joke')
+        for _ in range(100):
+            if brain.calls: break
+            time.sleep(0.01)
+        self.assertTrue(h.busy)
+        h.on_utterance('what time is it')
+        self.assertEqual(len(brain.calls), 1)
+        h.on_utterance('stop')
+        gate.set()
+        for _ in range(100):
+            if not h.busy: break
+            time.sleep(0.01)
+        self.assertFalse(h.busy)
+        self.assertEqual(tts.spoken, [])
+
+    def test_detection_during_speech_starts_no_turn(self):
+        block = Event()
+        brain, tts = FakeBrain(), FakeTTS(block=block)
+        h = self.make(brain, tts=tts, spawn=lambda fn: Thread(target=fn, daemon=True).start())
+        h.on_utterance('tell me a joke')
+        for _ in range(100):
+            if h.state == 'speaking': break
+            time.sleep(0.01)
+        self.assertEqual(h.state, 'speaking')
+        cancel = h.current_cancel
+        self.assertFalse(h.on_detection())
+        self.assertTrue(cancel.is_set())
+        h.on_utterance('tell me another')
+        block.set()
+        for _ in range(100):
+            if not h.busy: break
+            time.sleep(0.01)
+        self.assertEqual(len(brain.calls), 1)
+
+    def test_detection_when_idle_collects(self):
+        self.assertTrue(self.make().on_detection())
+
+    def test_stop_request_file(self):
+        h = self.make()
+        h.current_cancel = Event()
+        self.s.state_dir.mkdir(parents=True, exist_ok=True)
+        self.s.stop_request.touch()
+        h.check_stop_request()
+        self.assertTrue(h.current_cancel.is_set())
+        self.assertFalse(self.s.stop_request.exists())
+
+    def test_status_dict_and_file(self):
+        h = self.make()
+        h.answer('tell me a joke', Event())
+        st = h.status()
+        self.assertEqual(set(st), {'state', 'updated_at', 'last_route', 'last_error', 'usage_min_percent'})
+        h.write_status()
+        written = self.s.status_file.read_text()
+        self.assertEqual(json.loads(written)['last_route'], 'general')
+        self.assertNotIn('joke', written)
