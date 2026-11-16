@@ -1,0 +1,146 @@
+"""Read-only, allowlisted Google Calendar access with complete pagination."""
+from dataclasses import dataclass, asdict
+from datetime import date, datetime, time, timedelta, timezone
+import json
+from pathlib import Path
+import time as clock
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode, quote
+from urllib.request import Request, urlopen
+from zoneinfo import ZoneInfo
+
+from .config import private_write
+
+SCOPES = frozenset(['https://www.googleapis.com/auth/calendar.events.readonly',
+                    'https://www.googleapis.com/auth/calendar.calendarlist.readonly'])
+
+
+class CalendarError(RuntimeError):
+    pass
+
+
+def day_bounds(day, timezone_name):
+    if type(day) is not date: raise CalendarError('A local calendar date is required.')
+    zone=ZoneInfo(timezone_name)
+    return (datetime.combine(day,time.min,zone).isoformat(),
+            datetime.combine(day+timedelta(days=1),time.min,zone).isoformat())
+
+
+@dataclass(frozen=True)
+class CalendarDay:
+    ok: bool
+    calendar_id: str
+    calendar_name: str
+    day: str
+    timezone: str
+    fetched_at: str
+    events: list
+    error: str = ''
+
+
+class TokenSource:
+    def __init__(self,path): self.path=Path(path)
+
+    def access_token(self):
+        try:
+            if self.path.is_symlink() or self.path.stat().st_mode & 0o077:
+                raise CalendarError('insecure_credentials')
+            data=json.loads(self.path.read_text())
+        except (OSError,ValueError): raise CalendarError('calendar_not_authorized') from None
+        scopes=data.get('scopes',[])
+        if isinstance(scopes,str):scopes=scopes.split()
+        if set(scopes) != SCOPES:raise CalendarError('calendar_scope_mismatch')
+        if data.get('expires_at',0) > clock.time()+60 and data.get('access_token'):
+            return data['access_token']
+        try:
+            body=urlencode({'grant_type':'refresh_token','refresh_token':data['refresh_token'],
+                'client_id':data['client_id'],'client_secret':data['client_secret']}).encode()
+            req=Request('https://oauth2.googleapis.com/token',data=body,
+                        headers={'Content-Type':'application/x-www-form-urlencoded'})
+            with urlopen(req,timeout=8) as response:fresh=json.load(response)
+            if 'scope' in fresh and set(fresh['scope'].split()) != SCOPES:
+                raise CalendarError('calendar_scope_mismatch')
+            data['access_token']=fresh['access_token']
+            data['expires_at']=clock.time()+int(fresh['expires_in'])
+            private_write(self.path,json.dumps(data))
+            return data['access_token']
+        except (KeyError,ValueError,HTTPError,URLError,TimeoutError):
+            raise CalendarError('calendar_authorization_expired') from None
+
+
+class GoogleCalendarHTTP:
+    def __init__(self,tokens):self.tokens=tokens
+
+    def __call__(self,path,params):
+        if not path.startswith('/users/me/calendarList') and not (path.startswith('/calendars/') and path.endswith('/events')):
+            raise CalendarError('calendar_endpoint_denied')
+        req=Request('https://www.googleapis.com/calendar/v3'+path+'?'+urlencode(params),
+            headers={'Authorization':'Bearer '+self.tokens.access_token()},method='GET')
+        try:
+            with urlopen(req,timeout=8) as response:return json.load(response)
+        except HTTPError as exc:
+            raise CalendarError({401:'calendar_authorization_expired',403:'calendar_access_denied',
+                404:'calendar_not_found',429:'calendar_rate_limited'}.get(exc.code,'calendar_unavailable')) from None
+        except (URLError,TimeoutError,ValueError):raise CalendarError('calendar_unavailable') from None
+
+
+class CalendarService:
+    def __init__(self,get,selected_id,calendar_name='Family'):
+        self.get=get
+        self.selected_id=selected_id
+        self.calendar_name=calendar_name
+
+    def _pages(self,path,params):
+        seen=set()
+        for _ in range(100):
+            result=self.get(path,params)
+            if not isinstance(result,dict) or 'error' in result:raise CalendarError('calendar_invalid_response')
+            items=result.get('items',[])
+            if not isinstance(items,list):raise CalendarError('calendar_invalid_response')
+            yield from items
+            token=result.get('nextPageToken')
+            if not token:return
+            if not isinstance(token,str) or token in seen:raise CalendarError('calendar_pagination_failed')
+            seen.add(token)
+            params=dict(params,pageToken=token)
+        raise CalendarError('calendar_page_limit')
+
+    def list_calendars(self):
+        return [{'id':item['id'],'name':str(item.get('summary','Unnamed calendar'))[:160],
+            'timezone':item.get('timeZone'),'access_role':item.get('accessRole')}
+            for item in self._pages('/users/me/calendarList',{'maxResults':250})]
+
+    def list_day(self,calendar_id,day,timezone_name):
+        now=datetime.now(timezone.utc).isoformat()
+        events=[]
+        try:
+            if not self.selected_id or calendar_id != self.selected_id:raise CalendarError('calendar_not_selected_or_denied')
+            start,end=day_bounds(day,timezone_name)
+            params={'timeMin':start,'timeMax':end,'timeZone':timezone_name,'singleEvents':'true',
+                    'orderBy':'startTime','showDeleted':'false','maxResults':250}
+            for item in self._pages('/calendars/'+quote(calendar_id,safe='')+'/events',params):
+                if item.get('status')=='cancelled':continue
+                begin,finish=item.get('start',{}),item.get('end',{})
+                all_day='date' in begin
+                if not (begin.get('date') or begin.get('dateTime')) or not (finish.get('date') or finish.get('dateTime')):
+                    raise CalendarError('calendar_invalid_event')
+                private=item.get('visibility')=='private'
+                clean={'id':str(item.get('id','')),'summary':'Private event' if private else str(item.get('summary','Untitled event'))[:240],
+                    'start':begin.get('date') if all_day else begin.get('dateTime'),
+                    'end':finish.get('date') if all_day else finish.get('dateTime'),'all_day':all_day,
+                    'location':'' if private else str(item.get('location',''))[:240],
+                    'source_url':item.get('htmlLink',''),'recurrence_id':item.get('recurringEventId')}
+                events.append(clean)
+            return CalendarDay(True,calendar_id,self.calendar_name,day.isoformat(),timezone_name,now,events)
+        except (CalendarError,TimeoutError,ValueError,KeyError,TypeError) as exc:
+            error=str(exc) if isinstance(exc,CalendarError) else 'calendar_unavailable'
+            return CalendarDay(False,calendar_id,self.calendar_name,str(day),timezone_name,now,[],error)
+
+
+def calendar_tool(service,arguments,timezone_name):
+    if not isinstance(arguments,dict) or set(arguments)-{'day'}:
+        raise CalendarError('Only the requested day may be supplied; calendar writes/selectors are denied.')
+    try:
+        day=date.fromisoformat(arguments['day']) if arguments.get('day') else datetime.now(ZoneInfo(timezone_name)).date()
+    except (ValueError,TypeError):raise CalendarError('Invalid local date.') from None
+    return asdict(service.list_day(service.selected_id,day,timezone_name))
