@@ -194,6 +194,15 @@ So: **~25 demos plus a pretrained model** gets about 70%. That's 25 × 17 s ≈ 
 
 About 30–60 min of teleop per skill. Ten skills ≈ 5–10 hours total, spread over weeks.
 
+### Setup checked 2026-11-16 (LeRobot v0.6.1 source)
+
+- **Robot types:** use `so101_follower` / `so101_leader` for single-arm skills on the cart. Core LeRobot has no `xlerobot` type. XLeRobot's own type wants two buses plus base and head, so it's for Gate 3. The calibration IDs already saved are `xlerobot_follower_left` and `xlerobot_leader`.
+- **Commands:** `lerobot-teleoperate` and `lerobot-record` (with `--dataset.episode_time_s=20 --dataset.reset_time_s=15 --dataset.push_to_hub=false`, and `--resume=true` for later sessions). Train with `lerobot-train --policy.type=act --policy.device=mps --dataset.eval_split=0.1` on the Studio. In 0.6.1, `lerobot-record` no longer runs policies, so evaluate with **`lerobot-rollout --strategy.type=episodic`**, which also records each trial for scoring.
+- **π0.5:** `lerobot-train --job.target=<HF Jobs A100> --policy.path=lerobot/pi05_base --policy.train_expert_only=true`. HF Jobs rents the GPU (A100 80 GB, $2.50/h, about $25 per run at ~10 h). The dataset must be pushed to the Hub first.
+- **Nothing new since 2026-11-10 changes the plan.** There's no new LeRobot release and still no zero-shot SO-101 policy. FLUX 3 Action SO-101 is another fine-tune base, and Praxis-1 (27B) is too big.
+- **Power before 100 demos:** the servos currently run from a **3 A adapter**, while the SO-101 follower calls for 12 V **5 A+**. Replace it with a 12 V ≥5 A supply (10 A preferred, with headroom for the second arm and wheels) on short 18 AWG leads, swap the wrist 3-pin cable, then do 10 min of hard teleop with voltage logging. Change the test abort rule from a single sample under 10.5 V to the median of 3 samples, because idle dips of about 1 ms look like sensor noise.
+- **Evaluation:** use the same 20 placements for both policies (16 on a taped grid, 4 off it), with a 30 s limit and no touching. Score each trial as started / reached / grasped / carried / delivered from the rollout videos. The gate is 16/20.
+
 ### Sequence
 
 1. **Teleop:** the orange leader drives the black follower. Cameras: wrist + fixed/head, exposure locked.
@@ -203,9 +212,15 @@ About 30–60 min of teleop per skill. Ten skills ≈ 5–10 hours total, spread
 
 ## Navigation plan
 
-1. **Now:** RoboCrew's camera-steered primitives, inside one room.
-2. **Real fix:** add a 2D LiDAR (RPLIDAR class, ~$100). Run SLAM to map the house once by teleop, then save named poses ("kitchen", "couch", "front door"). `go_to("kitchen")` becomes a navigation goal. RoboCrew's LiDAR mapping is the first thing to try. ROS 2 Nav2 is the heavier, proven option; it runs on Linux, so it would need the Pi 5 or a container rather than macOS.
-3. **Later:** an object memory pinned to the map ("where are my keys").
+Research 2026-11-16. Code claims were checked against cloned XLeRobot and RoboCrew sources.
+
+1. **Driving:** XLeRobot's own `xlerobot` robot class targets the 3-wheel omni base. The 2-wheel base has its own class. It takes `x.vel`/`y.vel` (m/s) and `theta.vel` (°/s), drives wheel IDs 7/8/9 in velocity mode, has keyboard, Xbox and VR teleop, and records base velocity into LeRobot datasets. The kinematics assume a wheel radius of 0.05 m and a base radius of 0.125 m (LeKiwi's numbers). **Measure both on Hollie.**
+2. **Now:** camera-steered moves inside one room. RoboCrew's movements are **timed, with no feedback**: it sets a speed, sleeps for distance ÷ an assumed 0.25 m/s, then sets zero. If the process dies mid-sleep, the wheels keep spinning, so a zero-velocity watchdog is needed before it drives near people.
+3. **Room to room (Gate 4):** RoboCrew's "LiDAR" is **not SLAM**. It hands the LLM a snapshot of each scan and builds no map. Real mapping needs slam_toolbox + Nav2, which have native Apple Silicon builds through **RoboStack Jazzy**, so neither Linux nor Docker is needed. Docker on macOS can't pass USB serial devices through. Map once by teleop, save named poses, and `go_to("kitchen")` becomes a Nav2 goal. The fallback is Ubuntu + Nav2 on the Pi 5, talking to the M1 over Ethernet. Watch the M1's 8 GB next to the voice services.
+4. **LiDAR, bought at Gate 4, not before:** RPLIDAR **C1** (~$80, time-of-flight, 12 m, 460800 baud), plus a BNO085 IMU (~$25) for heading. Wheel odometry on omni wheels without bearings will drift, worst when turning. Mount the LiDAR clear of the cart frame.
+5. **Learned base motion:** don't learn room-to-room travel. Mobile ALOHA and TidyBot++ do learn base motion, but AhaRobot found base-velocity actions too spiky to learn well. Learn only the last-half-metre approach inside a fetch skill (Gate 5). Teleop recording already captures it.
+6. **Safety before driving near the kids:** speed clamp in the robot class (≤0.3 m/s, ≤60 °/s) where the agent can't raise it, a zero-velocity watchdog, a latching e-stop in the 12 V line to both boards, a bumper ring, and 3–4 downward ToF sensors to detect drops (a flat LiDAR misses stairs and low toys).
+7. **Later:** an object memory pinned to the map ("where are my keys").
 
 ## Phases and gates
 
