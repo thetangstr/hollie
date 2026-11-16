@@ -380,14 +380,36 @@ class FastBrainServiceTests(ServiceBase):
         self.assertEqual((brain.calls, fast.asked), ([], []))
         self.assertEqual(h.last_brain, 'local')
         self.clock.t += 61
+        h.timer.wall = lambda: 10**10
         h.check_timers()
         self.assertEqual(tts.spoken, ['Your 1 minute timer is done.'])
+        self.assertFalse(h.busy)
+        self.assertEqual(h.state, 'idle')
+
+    def test_timer_announcement_is_a_stoppable_turn(self):
+        block = Event()
+        tts = FakeTTS(block=block)
+        h = self.make(tts=tts, spawn=lambda fn: Thread(target=fn, daemon=True).start())
+        h.answer('set a timer for 1 minute', Event())
+        h.timer.wall = lambda: 10**10
+        h.check_timers()
+        for _ in range(100):
+            if h.state == 'speaking': break
+            time.sleep(0.01)
+        self.assertTrue(h.busy)
+        self.assertEqual(h.state, 'speaking')
+        h.settings.state_dir.mkdir(parents=True, exist_ok=True)
+        h.settings.stop_request.touch()
+        h.check_stop_request()
+        self.assertTrue(h.current_cancel.is_set())
+        block.set()
 
     def test_timer_waits_while_hollie_is_listening(self):
         tts = FakeTTS()
         h = self.make(tts=tts)
         h.answer('set a timer for 1 minute', Event())
         self.clock.t += 61
+        h.timer.wall = lambda: 10**10
         h.state = 'listening'
         h.check_timers()
         self.assertEqual(tts.spoken, [])

@@ -74,7 +74,7 @@ class Hollie:
         self.spoke_until = float('-inf')
         self.fast, self.turn_log = fast, turn_log
         self.last_brain, self.bridge_at = '', None
-        self.timer = Timer(clock, self._timer_done)
+        self.timer = Timer(path=settings.state_dir/'timer.json')
         self.busy = False
         self.lock = Lock()
 
@@ -272,18 +272,30 @@ class Hollie:
             self.set_state('idle')
 
     def check_timers(self):
-        if self.state == 'idle' and not self.busy:  # never talk over a capture or a reply
-            self.timer.check()
+        """Called on its own clock. A due timer is announced as a normal turn: it waits for Hollie to be idle,
+        blocks other turns while it speaks, and "stop" can cut it short."""
+        with self.lock:
+            if self.busy or self.state != 'idle':
+                return
+            message = self.timer.due_message()
+            if not message:
+                return
+            self.busy, self.current_cancel = True, Event()
+        cancel = self.current_cancel
+        log.info('timer done')
 
-    def _timer_done(self, message):
-        """A timer ran out: chime and say so, even if nobody is talking to Hollie."""
         def run():
-            _chime(CHIME_START)
             try:
-                self.tts.speak(message, Event())
+                self.set_state('speaking')
+                _chime(CHIME_START)
+                self.tts.speak(message, cancel)
+            except Exception as exc:
+                log.warning('timer announcement failed error=%s', type(exc).__name__)
             finally:
                 self.spoke_until = self.clock()
-        log.info('timer done')
+                with self.lock:
+                    self.busy = False
+                self.set_state('idle')
         self.spawn(run)
 
     def check_stop_request(self):
@@ -409,6 +421,15 @@ def run_forever(settings):
     meter = LevelMeter()
     hearing = HearingLog(settings.hearing_dir, settings.debug_keep) if settings.debug_hearing else None
     hollie.turn_log = hearing
+
+    def tick():  # timers run on their own clock, not on microphone audio
+        while True:
+            try:
+                hollie.check_timers()
+            except Exception as exc:
+                log.warning('timer check failed error=%s', type(exc).__name__)
+            time.sleep(0.5)
+    Thread(target=tick, daemon=True).start()
     vad = load_vad(settings)
     log.info('started wake=%s hearing_log=%s vad=%s', ','.join(settings.wake_names), 'on' if hearing else 'off',
              'silero' if vad else 'loudness')
@@ -428,7 +449,6 @@ def run_forever(settings):
                     log.info('microphone back')
                     hollie.set_state('idle')
                 hollie.check_stop_request()
-                hollie.check_timers()
                 level = meter.feed(chunk)
                 if level is not None:
                     log.info('mic peak_rms=%d', level)

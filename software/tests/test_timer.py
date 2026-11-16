@@ -1,4 +1,6 @@
-from threading import Event
+import json
+from pathlib import Path
+import tempfile
 import unittest
 
 from hollie_assistant.router import route
@@ -10,13 +12,22 @@ class Clock:
     def __call__(self): return self.t
 
 
+class Wall:
+    def __init__(self): self.t = 1_800_000_000.0
+    def __call__(self): return self.t
+
+
 class DurationTests(unittest.TestCase):
     def test_parse_duration(self):
         for text, secs in [('set a timer for 10 minutes', 600), ('ten minutes', 600), ('an hour', 3600),
                            ('1 hour and 30 minutes', 5400), ('45 seconds', 45), ('a minute', 60),
-                           ('remind me in five minutes to check the oven', 300), ('twenty five minutes', 1500)]:
+                           ('remind me in five minutes to check the oven', 300), ('twenty five minutes', 1500),
+                           ('Set a 5-minute timer.', 300), ('a ten-minute timer', 600), ('half an hour', 1800),
+                           ('an hour and a half', 5400), ('1.5 hours', 5400), ('seventy five minutes', 4500),
+                           ('two and a half minutes', 150)]:
             self.assertEqual(parse_duration(text), secs, text)
-        self.assertIsNone(parse_duration('set a timer'))
+        for text in ['set a timer', 'eggminutes', 'one point five']:
+            self.assertIsNone(parse_duration(text), text)
 
     def test_spoken_duration(self):
         self.assertEqual(spoken_duration(600), '10 minutes')
@@ -26,40 +37,61 @@ class DurationTests(unittest.TestCase):
 
 
 class TimerTests(unittest.TestCase):
+    def make(self, path=None):
+        self.clock, self.wall = Clock(), Wall()
+        return Timer(self.clock, path=path, wall=self.wall)
+
     def test_fires_once_with_label(self):
-        clock, done = Clock(), []
-        t = Timer(clock, done.append)
+        t = self.make()
         self.assertEqual(t.handle('Remind me in five minutes to check the oven'),
                          'Okay, 5 minutes. I’ll remind you to check the oven.')
-        clock.t += 120
+        self.clock.t += 120; self.wall.t += 120
         self.assertEqual(t.handle('How much time is left?'), '3 minutes left.')
-        t.check(); self.assertEqual(done, [])
-        clock.t += 180
-        t.check(); t.check()
-        self.assertEqual(done, ['Time’s up: check the oven.'])
+        self.assertIsNone(t.due_message())
+        self.clock.t += 180; self.wall.t += 180
+        self.assertEqual(t.due_message(), 'Time’s up: check the oven.')
+        self.assertIsNone(t.due_message())
         self.assertEqual(t.handle('how much time is left on the timer'), 'There’s no timer running.')
 
     def test_set_cancel_and_unknown_length(self):
-        clock, done = Clock(), []
-        t = Timer(clock, done.append)
+        t = self.make()
         self.assertEqual(t.handle('Set a timer for 10 minutes.'), 'Timer set for 10 minutes.')
         self.assertEqual(t.handle('Cancel the timer.'), 'Timer cancelled.')
-        clock.t += 700; t.check()
-        self.assertEqual(done, [])
+        self.clock.t += 700
+        self.assertIsNone(t.due_message())
         self.assertEqual(t.handle('set a timer'), 'How long should the timer be?')
 
+    def test_words_like_stop_or_off_in_a_label_do_not_cancel(self):
+        t = self.make()
+        self.assertEqual(t.handle('Set a timer for 10 minutes to turn off the oven'), 'Timer set for 10 minutes.')
+        self.assertEqual(t.handle('Remind me in 5 minutes to stop the laundry'),
+                         'Replacing your 10 minute timer. Okay, 5 minutes. I’ll remind you to stop the laundry.')
+
     def test_plain_timer_done_message(self):
-        clock, done = Clock(), []
-        t = Timer(clock, done.append)
+        t = self.make()
         t.handle('set a timer for 1 minute')
-        clock.t += 60; t.check()
-        self.assertEqual(done, ['Your 1 minute timer is done.'])
+        self.clock.t += 60; self.wall.t += 60
+        self.assertEqual(t.due_message(), 'Your 1 minute timer is done.')
+
+    def test_survives_a_restart(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'timer.json'
+            t = self.make(path)
+            t.handle('Remind me in 10 minutes to check the oven')
+            self.assertTrue(path.exists())
+            wall = self.wall.t
+            later = Timer(Clock(), path=path, wall=lambda: wall + 120)  # restarted 2 minutes later
+            self.assertEqual(later.handle('how much time is left'), '8 minutes left.')
+            missed = Timer(Clock(), path=path, wall=lambda: wall + 900)  # restarted after it should have fired
+            self.assertEqual(missed.due_message(), 'Time’s up: check the oven.')
+            self.assertFalse(path.exists())
 
 
 class TimerRouteTests(unittest.TestCase):
     def test_timer_routes(self):
         for text in ['Set a timer for 10 minutes.', 'Remind me in five minutes to check the oven.',
-                     'How much time is left on the timer?', 'Cancel the timer.', 'Stop the timer', 'timer for 3 minutes']:
+                     'How much time is left on the timer?', 'Cancel the timer.', 'Stop the timer', 'timer for 3 minutes',
+                     'Set a 5-minute timer.']:
             self.assertEqual(route(text).kind, 'timer', text)
         for text in ['What time is it?', 'How long should I boil an egg?']:
             self.assertNotEqual(route(text).kind, 'timer', text)
