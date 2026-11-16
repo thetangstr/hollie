@@ -100,6 +100,22 @@ class BuildVoiceTests(unittest.TestCase):
         self.assertEqual(h.tts.primary.voice, 'af_heart')
         self.assertEqual(len(h.tts.primary.engine.calls), 1)  # warmed up at start
 
+    def test_kokoro_plays_through_continuous_stream(self):
+        import sys, types
+        fake = types.ModuleType('kokoro_onnx'); fake.Kokoro = lambda model, voices: FakeEngine()
+        sd = types.ModuleType('sounddevice')
+        class OutputStream:
+            def __init__(self, **kw): self.kw = kw
+            def start(self): pass
+        sd.OutputStream = OutputStream
+        sys.modules['kokoro_onnx'], sys.modules['sounddevice'] = fake, sd
+        self.addCleanup(sys.modules.pop, 'kokoro_onnx')
+        self.addCleanup(sys.modules.pop, 'sounddevice')
+        from hollie_assistant.audio_out import ContinuousPlayer
+        voice = self._build().tts.primary
+        self.assertIsInstance(voice.play.__self__, ContinuousPlayer)
+        self.assertEqual(voice.lead_s, 0.0)
+
     def test_piper_when_chosen(self):
         from hollie_assistant.audio import AudioClient
         self.assertIsInstance(self._build(tts_engine='piper').tts, AudioClient)

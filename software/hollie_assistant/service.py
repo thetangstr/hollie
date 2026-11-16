@@ -294,9 +294,15 @@ def build(settings):
     if settings.tts_engine == 'kokoro':
         from .tts import FallbackTTS, KokoroVoice, play_samples
         try:
+            try:  # one always-open output: no clipped first words, no start-up per sentence
+                from .audio_out import ContinuousPlayer
+                play, lead_s = ContinuousPlayer(24000).play, 0.0
+                log.info('audio output=continuous')
+            except Exception as exc:
+                log.warning('audio output=afplay reason=%s', type(exc).__name__)
+                play, lead_s = (lambda samples, rate, cancel: play_samples(samples, rate, cancel, settings.state_dir)), 0.25
             voice = KokoroVoice(settings.home/'models/kokoro-v1.0.int8.onnx', settings.home/'models/voices-v1.0.bin',
-                                settings.voice, settings.voice_speed,
-                                play=lambda samples, rate, cancel: play_samples(samples, rate, cancel, settings.state_dir))
+                                settings.voice, settings.voice_speed, play=play, lead_s=lead_s)
             t0 = time.monotonic()
             voice.warm()
             tts = FallbackTTS(voice, audio)

@@ -1,0 +1,60 @@
+from threading import Event, Thread
+import time
+import unittest
+
+import numpy as np
+
+from hollie_assistant.audio_out import ContinuousPlayer
+
+
+class FakeStream:
+    def __init__(self, callback, rate):
+        self.callback, self.rate, self.started = callback, rate, False
+    def start(self): self.started = True
+    def pump(self, frames=480):
+        out = np.full((frames, 1), 9.0, dtype=np.float32)
+        self.callback(out, frames, None, None)
+        return out[:, 0].copy()
+
+
+class PlayerTests(unittest.TestCase):
+    def setUp(self):
+        self.streams = []
+        def open_stream(callback, rate):
+            s = FakeStream(callback, rate); self.streams.append(s); return s
+        self.p = ContinuousPlayer(rate=24000, open_stream=open_stream)
+        self.s = self.streams[0]
+
+    def test_stream_is_open_and_silent_when_idle(self):
+        self.assertTrue(self.s.started)
+        self.assertTrue(np.all(self.s.pump() == 0.0))
+
+    def test_play_feeds_samples_then_returns(self):
+        done = Event()
+        Thread(target=lambda: (self.p.play(np.ones(600, dtype=np.float32), 24000, Event()), done.set()), daemon=True).start()
+        time.sleep(0.05)
+        first, second = self.s.pump(480), self.s.pump(480)
+        self.assertTrue(np.all(first == 1.0))
+        self.assertTrue(np.all(second[:120] == 1.0) and np.all(second[120:] == 0.0))
+        self.assertTrue(done.wait(1))
+
+    def test_cancel_drops_the_rest(self):
+        cancel, done = Event(), Event()
+        Thread(target=lambda: (self.p.play(np.ones(48000, dtype=np.float32), 24000, cancel), done.set()), daemon=True).start()
+        time.sleep(0.05)
+        self.s.pump(480)
+        cancel.set()
+        self.assertTrue(done.wait(1))
+        self.assertTrue(np.all(self.s.pump(480) == 0.0))
+
+    def test_other_rates_are_resampled(self):
+        done = Event()
+        Thread(target=lambda: (self.p.play(np.ones(1200, dtype=np.float32), 48000, Event()), done.set()), daemon=True).start()
+        time.sleep(0.05)
+        out = self.s.pump(600)
+        self.assertTrue(np.all(out == 1.0))  # 1200 samples at 48 kHz = 600 at 24 kHz
+        self.assertTrue(done.wait(1))
+
+
+if __name__ == '__main__':
+    unittest.main()
