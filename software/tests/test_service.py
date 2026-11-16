@@ -61,7 +61,7 @@ class FakeHollie:
     @property
     def stt(self): return self
     def transcribe(self, pcm): return self.text
-    def on_utterance(self, text, heard_at=None): self.got.append(text)
+    def on_utterance(self, text, heard_at=None, transcribed_at=None): self.got.append(text)
     def cancel_idle(self): self.idled += 1
 
 
@@ -357,3 +357,13 @@ class FastBrainServiceTests(ServiceBase):
         self.assertEqual((line['route'], line['brain'], line['answer']), ('general', 'fast', 'Canberra.'))
         self.assertEqual(line['answer_s'], 1.0)
         self.assertIsNone(line['bridge_s'])
+
+    def test_turn_logs_stage_timings(self):
+        log = FakeTurnLog()
+        tts = FakeTTS()
+        tts.last_first_audio_s = 0.5
+        h = self.make(tts=tts, fast=FakeFast(Decision('answer', 'Canberra.')), turn_log=log)
+        self.clock.t = 10.0
+        h._turn("what's the capital of australia", Event(), heard_at=8.5, transcribed_at=9.5)
+        line = log.lines[-1]
+        self.assertEqual((line['stt_s'], line['brain_s'], line['voice_s'], line['first_sound_s']), (1.0, 0.5, 0.5, 2.0))

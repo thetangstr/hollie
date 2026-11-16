@@ -42,12 +42,15 @@ def play_samples(samples, rate, cancel, directory=None):
 
 
 class KokoroVoice:
-    def __init__(self, model_path, voices_path, voice='af_heart', speed=1.0, engine=None, play=None, lang='en-us'):
+    def __init__(self, model_path, voices_path, voice='af_heart', speed=1.0, engine=None, play=None, lang='en-us',
+                 lead_s=0.25):
         if engine is None:
             from kokoro_onnx import Kokoro
             engine = Kokoro(str(model_path), str(voices_path))
         self.engine, self.voice, self.speed, self.lang = engine, voice, speed, lang
         self.play = play or play_samples
+        self.lead_s = lead_s  # silence before the first sentence: the speaker's amp wakes up during it
+        self.last_first_audio_s = None
 
     def warm(self):
         """The first synthesis is slow; do one at start-up so the first reply isn't delayed."""
@@ -69,6 +72,7 @@ class KokoroVoice:
                 ready.put(_DONE)
 
         started, first = time.monotonic(), True
+        self.last_first_audio_s = None
         Thread(target=produce, daemon=True).start()
         while True:
             item = ready.get()
@@ -80,7 +84,11 @@ class KokoroVoice:
                 continue  # drain so the producer can finish
             samples, rate = item
             if first:
-                log.info('voice first_audio_s=%.2f sentences=%d', time.monotonic()-started, len(sentences))
+                import numpy as np
+                samples = np.concatenate([np.zeros(int(self.lead_s*rate), dtype=np.float32),
+                                          np.asarray(samples, dtype=np.float32)])
+                self.last_first_audio_s = round(time.monotonic()-started, 2)
+                log.info('voice first_audio_s=%.2f sentences=%d', self.last_first_audio_s, len(sentences))
                 first = False
             self.play(samples, rate, cancel)
 
@@ -88,10 +96,17 @@ class KokoroVoice:
 class FallbackTTS:
     def __init__(self, primary, backup):
         self.primary, self.backup = primary, backup
+        self.used_primary = False
+
+    @property
+    def last_first_audio_s(self):
+        return getattr(self.primary, 'last_first_audio_s', None) if self.used_primary else None
 
     def speak(self, text, cancel):
         try:
+            self.used_primary = True
             self.primary.speak(text, cancel)
         except Exception as exc:
+            self.used_primary = False
             log.warning('tts fallback error=%s', type(exc).__name__)
             self.backup.speak(text, cancel)

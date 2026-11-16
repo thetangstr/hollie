@@ -34,6 +34,18 @@ class TTSTests(unittest.TestCase):
         self.assertEqual(engine.calls[0][1:], ('af_heart', 1.1, 'en-us'))
         self.assertEqual(len(player.played), 3)
 
+    def test_first_sentence_gets_lead_in_silence(self):
+        engine, player = FakeEngine(), Player()
+        KokoroVoice(None, None, engine=engine, play=player, lead_s=0.25).speak('One. Two.', Event())
+        self.assertEqual(player.played, [(10 + 6000, 24000), (10, 24000)])  # 0.25 s at 24 kHz, first only
+
+    def test_records_first_audio_time(self):
+        v = KokoroVoice(None, None, engine=FakeEngine(), play=Player())
+        v.speak('One.', Event())
+        self.assertIsNotNone(v.last_first_audio_s)
+        self.assertIsNone(FallbackTTS(type('B', (), {'speak': lambda s, t, c: (_ for _ in ()).throw(RuntimeError())})(),
+                                      type('P', (), {'speak': lambda s, t, c: None})()).last_first_audio_s)
+
     def test_cancel_stops_before_next_sentence(self):
         cancel = Event()
         player = Player(on_play=lambda n: cancel.set())

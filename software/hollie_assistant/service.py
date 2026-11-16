@@ -173,7 +173,7 @@ class Hollie:
             self.set_state('listening')
         return True
 
-    def on_utterance(self, text, heard_at=None):
+    def on_utterance(self, text, heard_at=None, transcribed_at=None):
         with self.lock:
             if self.busy:
                 if route(text).kind == 'stop' and self.current_cancel:
@@ -182,29 +182,38 @@ class Hollie:
             self.busy = True
             self.current_cancel = Event()
         cancel = self.current_cancel
-        self.spawn(lambda: self._turn(text, cancel, heard_at))
+        self.spawn(lambda: self._turn(text, cancel, heard_at, transcribed_at))
 
-    def _turn(self, text, cancel, heard_at=None):
+    def _turn(self, text, cancel, heard_at=None, transcribed_at=None):
         try:
             self.set_state('thinking')
             started = heard_at if heard_at is not None else self.clock()
+            asked = transcribed_at if transcribed_at is not None else started
             reply = self.answer(text, cancel)
-            answer_s = round(self.clock()-started, 2)
+            ready = self.clock()
+            answer_s = round(ready-started, 2)
             bridge_s = None if self.bridge_at is None else round(self.bridge_at-started, 2)
             log.info('turn route=%s brain=%s error=%s answer_s=%.2f', self.last_route, self.last_brain or '-',
                      self.last_error or '-', answer_s)
-            if self.turn_log is not None:
-                try:
-                    self.turn_log.turn(text=text, route=self.last_route, brain=self.last_brain, answer=reply,
-                                       error=self.last_error, answer_s=answer_s, bridge_s=bridge_s)
-                except OSError as exc:
-                    log.warning('turn log failed error=%s', type(exc).__name__)
+            voice_s = None
             if reply and not cancel.is_set():
                 self.set_state('speaking')
                 try:
                     self.tts.speak(reply, cancel)
                 finally:
                     self.spoke_until = self.clock()
+                voice_s = getattr(self.tts, 'last_first_audio_s', None)
+            first_sound_s = bridge_s if bridge_s is not None else (
+                None if voice_s is None else round(answer_s+voice_s, 2))
+            timing = {'stt_s': round(asked-started, 2), 'brain_s': round(ready-asked, 2), 'voice_s': voice_s,
+                      'first_sound_s': first_sound_s}
+            log.info('timing %s', ' '.join(f'{k}={v}' for k, v in timing.items()))
+            if self.turn_log is not None:
+                try:
+                    self.turn_log.turn(text=text, route=self.last_route, brain=self.last_brain, answer=reply,
+                                       error=self.last_error, answer_s=answer_s, bridge_s=bridge_s, **timing)
+                except OSError as exc:
+                    log.warning('turn log failed error=%s', type(exc).__name__)
         except Exception as exc:  # keep the loop alive; report the class only
             self.last_error = type(exc).__name__
             log.warning('turn failed error=%s', self.last_error)
@@ -263,7 +272,7 @@ def dispatch_capture(hollie, pcm, hearing, heard_at=None):
             hearing.record(pcm[:256000], text, route(text).kind)
         except OSError as exc:
             log.warning('hearing log failed error=%s', type(exc).__name__)
-    hollie.on_utterance(text, heard_at)
+    hollie.on_utterance(text, heard_at, time.monotonic())
 
 
 def build(settings):
