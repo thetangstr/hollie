@@ -1,0 +1,93 @@
+from threading import Event
+import unittest
+
+from hollie_assistant.config import ConfigError
+from hollie_assistant.service_config import ServiceSettings
+from hollie_assistant.tts import FallbackTTS, KokoroVoice, split_sentences
+
+
+class FakeEngine:
+    def __init__(self): self.calls = []
+    def create(self, text, voice, speed, lang):
+        self.calls.append((text, voice, speed, lang))
+        return [0.0] * 10, 24000
+
+
+class Player:
+    def __init__(self, on_play=None): self.played, self.on_play = [], on_play
+    def __call__(self, samples, rate, cancel):
+        self.played.append((len(samples), rate))
+        if self.on_play: self.on_play(len(self.played))
+
+
+class TTSTests(unittest.TestCase):
+    def test_split_sentences(self):
+        self.assertEqual(split_sentences('Hi, I am Hollie. The capital is Canberra! Want more? Ok'),
+                         ['Hi, I am Hollie.', 'The capital is Canberra!', 'Want more?', 'Ok'])
+        self.assertEqual(split_sentences('  '), [])
+        self.assertEqual(split_sentences('It costs 3.50 dollars.'), ['It costs 3.50 dollars.'])
+
+    def test_speaks_sentences_in_order(self):
+        engine, player = FakeEngine(), Player()
+        KokoroVoice(None, None, voice='af_heart', speed=1.1, engine=engine, play=player).speak('One. Two. Three.', Event())
+        self.assertEqual([c[0] for c in engine.calls], ['One.', 'Two.', 'Three.'])
+        self.assertEqual(engine.calls[0][1:], ('af_heart', 1.1, 'en-us'))
+        self.assertEqual(len(player.played), 3)
+
+    def test_cancel_stops_before_next_sentence(self):
+        cancel = Event()
+        player = Player(on_play=lambda n: cancel.set())
+        KokoroVoice(None, None, engine=FakeEngine(), play=player).speak('One. Two. Three.', cancel)
+        self.assertEqual(len(player.played), 1)
+
+    def test_warm_runs_engine_once_and_plays_nothing(self):
+        engine, player = FakeEngine(), Player()
+        KokoroVoice(None, None, engine=engine, play=player).warm()
+        self.assertEqual(len(engine.calls), 1)
+        self.assertEqual(player.played, [])
+
+    def test_fallback_on_primary_error(self):
+        class Broken:
+            def speak(self, text, cancel): raise RuntimeError('model missing')
+        class Backup:
+            def __init__(self): self.spoken = []
+            def speak(self, text, cancel): self.spoken.append(text)
+        backup = Backup()
+        FallbackTTS(Broken(), backup).speak('Hello.', Event())
+        self.assertEqual(backup.spoken, ['Hello.'])
+
+    def test_voice_settings_validate(self):
+        s = ServiceSettings().validate()
+        self.assertEqual((s.tts_engine, s.voice, s.voice_speed), ('kokoro', 'af_heart', 1.0))
+        for bad in ({'tts_engine': 'robot'}, {'voice_speed': 3.0}, {'voice': ''}):
+            with self.assertRaises(ConfigError):
+                ServiceSettings(**bad).validate()
+
+
+if __name__ == '__main__':
+    unittest.main()
+
+
+class BuildVoiceTests(unittest.TestCase):
+    def _build(self, **kw):
+        import sys, tempfile, types
+        from pathlib import Path
+        from hollie_assistant import service
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        return service.build(ServiceSettings(home=Path(self.tmp.name), **kw))
+
+    def test_kokoro_wraps_piper_backup(self):
+        import sys, types
+        fake = types.ModuleType('kokoro_onnx')
+        fake.Kokoro = lambda model, voices: FakeEngine()
+        sys.modules['kokoro_onnx'] = fake
+        self.addCleanup(sys.modules.pop, 'kokoro_onnx')
+        h = self._build()
+        self.assertIsInstance(h.tts, FallbackTTS)
+        self.assertEqual(h.tts.primary.voice, 'af_heart')
+        self.assertEqual(len(h.tts.primary.engine.calls), 1)  # warmed up at start
+
+    def test_piper_when_chosen(self):
+        from hollie_assistant.audio import AudioClient
+        self.assertIsInstance(self._build(tts_engine='piper').tts, AudioClient)

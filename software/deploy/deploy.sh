@@ -19,7 +19,16 @@ ssh -o BatchMode=yes "$HOST" '
   if ! echo "$SHA  models/silero_vad.onnx" | shasum -a 256 -c -s 2>/dev/null; then
     curl -sSL -m 60 -o models/silero_vad.onnx.tmp https://raw.githubusercontent.com/snakers4/silero-vad/v5.1.2/src/silero_vad/data/silero_vad.onnx
     echo "$SHA  models/silero_vad.onnx.tmp" | shasum -a 256 -c -s && mv models/silero_vad.onnx.tmp models/silero_vad.onnx
-  fi'
+  fi
+  K=https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0
+  for pair in kokoro-v1.0.int8.onnx:6e742170d309016e5891a994e1ce1559c702a2ccd0075e67ef7157974f6406cb \
+              voices-v1.0.bin:bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d; do
+    F=${pair%%:*}; H=${pair##*:}
+    if ! echo "$H  models/$F" | shasum -a 256 -c -s 2>/dev/null; then
+      curl -sSL -m 300 -o models/$F.tmp $K/$F
+      echo "$H  models/$F.tmp" | shasum -a 256 -c -s && mv models/$F.tmp models/$F
+    fi
+  done'
 scp -q "$HERE/deploy/com.hollie.voice.plist" "$HOST:Library/LaunchAgents/com.hollie.voice.plist"
 scp -q "$HERE/deploy/hollie-debug.command" "$HOST:hollie-assistant/hollie-debug.command"
 ssh -o BatchMode=yes "$HOST" '

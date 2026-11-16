@@ -24,6 +24,9 @@ class ServiceSettings:
     usage_max_age_s: int = 600
     follow_up_s: int = 30
     debug_hearing: bool = False
+    tts_engine: str = 'kokoro'
+    voice: str = 'af_heart'
+    voice_speed: float = 1.0
     debug_keep: int = 200
 
     @property
@@ -49,6 +52,9 @@ class ServiceSettings:
         if not self.wake_names or not all(isinstance(n, str) and n for n in self.wake_names):
             raise ConfigError('wake_names must be a non-empty list of names.')
         if not isinstance(self.debug_keep, int) or self.debug_keep < 1: raise ConfigError('debug_keep must be >= 1.')
+        if self.tts_engine not in ('kokoro', 'piper'): raise ConfigError("tts_engine must be 'kokoro' or 'piper'.")
+        if not isinstance(self.voice, str) or not self.voice: raise ConfigError('voice must be a voice name.')
+        if not 0.5 <= self.voice_speed <= 2.0: raise ConfigError('voice_speed must be 0.5..2.0.')
         ZoneInfo(self.timezone)
         return self
 

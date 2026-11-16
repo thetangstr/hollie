@@ -221,7 +221,20 @@ def build(settings):
         calendar = CalendarService(GoogleCalendarHTTP(TokenSource(settings.calendar_token_file)),
                                    settings.calendar_id, settings.calendar_name)
     audio = AudioClient(settings)
-    return Hollie(settings, stt=audio, tts=audio, brain=Brain(settings), calendar=calendar,
+    tts = audio
+    if settings.tts_engine == 'kokoro':
+        from .tts import FallbackTTS, KokoroVoice, play_samples
+        try:
+            voice = KokoroVoice(settings.home/'models/kokoro-v1.0.int8.onnx', settings.home/'models/voices-v1.0.bin',
+                                settings.voice, settings.voice_speed,
+                                play=lambda samples, rate, cancel: play_samples(samples, rate, cancel, settings.state_dir))
+            t0 = time.monotonic()
+            voice.warm()
+            tts = FallbackTTS(voice, audio)
+            log.info('voice engine=kokoro voice=%s warm_s=%.2f', settings.voice, time.monotonic()-t0)
+        except Exception as exc:  # model or package missing: keep talking with Piper
+            log.warning('voice engine=piper reason=%s', type(exc).__name__)
+    return Hollie(settings, stt=audio, tts=tts, brain=Brain(settings), calendar=calendar,
                   camera=lambda dest: grab_frame(settings, dest),
                   usage=UsageGate(usage_run, settings.reserve_percent, settings.usage_max_age_s))
 
