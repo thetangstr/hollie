@@ -22,7 +22,7 @@ class PlayerTests(unittest.TestCase):
         self.streams = []
         def open_stream(callback, rate):
             s = FakeStream(callback, rate); self.streams.append(s); return s
-        self.p = ContinuousPlayer(rate=24000, open_stream=open_stream)
+        self.p = ContinuousPlayer(rate=24000, open_stream=open_stream, keepalive_db=None)
         self.s = self.streams[0]
 
     def test_stream_is_open_and_silent_when_idle(self):
@@ -54,6 +54,22 @@ class PlayerTests(unittest.TestCase):
         out = self.s.pump(600)
         self.assertTrue(np.all(out == 1.0))  # 1200 samples at 48 kHz = 600 at 24 kHz
         self.assertTrue(done.wait(1))
+
+
+class KeepAliveTests(unittest.TestCase):
+    def test_idle_output_is_faint_noise_not_silence(self):
+        streams = []
+        ContinuousPlayer(rate=24000, open_stream=lambda cb, rate: streams.append(FakeStream(cb, rate)) or streams[-1],
+                         keepalive_db=-50)
+        out = streams[0].pump(24000)
+        rms_db = 20*np.log10(np.sqrt(np.mean(out**2)))
+        self.assertTrue(-53 < rms_db < -47, rms_db)
+        self.assertLess(np.abs(out).max(), 0.02)
+
+    def test_default_keepalive_is_minus_50_db(self):
+        streams = []
+        p = ContinuousPlayer(rate=24000, open_stream=lambda cb, rate: streams.append(FakeStream(cb, rate)) or streams[-1])
+        self.assertEqual(p.keepalive_db, -50)
 
 
 class UnderflowTests(unittest.TestCase):

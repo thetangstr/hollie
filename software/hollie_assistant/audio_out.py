@@ -16,8 +16,13 @@ def _open_sounddevice(callback, rate):
 
 
 class ContinuousPlayer:
-    def __init__(self, rate=24000, open_stream=None):
+    def __init__(self, rate=24000, open_stream=None, keepalive_db=-50):
         self.rate = rate
+        # Faint noise instead of digital silence: the owner's speaker powers down on pure silence and loses
+        # the first 1-2 s of the next sound (confirmed by ear on 2026-11-16). None = true silence.
+        self.keepalive_db = keepalive_db
+        self.level = None if keepalive_db is None else 10 ** (keepalive_db/20)
+        self.rng = np.random.default_rng()
         self.pending, self.lock, self.idle = deque(), Lock(), Event()
         self.idle.set()
         self.underflows = 0
@@ -39,7 +44,9 @@ class ContinuousPlayer:
                     self.pending.popleft()
                 else:
                     self.pending[0] = chunk[n:]
-            out[filled:] = 0.0
+            if filled < frames:
+                out[filled:] = 0.0 if self.level is None else \
+                    (self.rng.standard_normal(frames-filled)*self.level).astype(np.float32)
             if not self.pending:
                 self.idle.set()
 
