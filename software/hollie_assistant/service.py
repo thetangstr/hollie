@@ -326,7 +326,7 @@ def build(settings):
 
 
 def run_forever(settings):
-    from .listen import VAD_SILENCE_S, UtteranceCollector, WakeClient
+    from .listen import CHIME_IGNORE_S, VAD_SILENCE_S, UtteranceCollector, WakeClient
     for d in (settings.state_dir, settings.work_dir):
         d.mkdir(parents=True, exist_ok=True, mode=0o700)
     handler = RotatingFileHandler(settings.state_dir/'hollie.log', maxBytes=1_000_000, backupCount=3)
@@ -348,9 +348,9 @@ def run_forever(settings):
 
     def new_collector():
         if vad is None:
-            return UtteranceCollector()
+            return UtteranceCollector(ignore_s=CHIME_IGNORE_S)
         vad.reset()
-        return UtteranceCollector(is_speech=vad.is_speech, silence_s=VAD_SILENCE_S)
+        return UtteranceCollector(is_speech=vad.is_speech, silence_s=VAD_SILENCE_S, ignore_s=CHIME_IGNORE_S)
 
     while True:
         collector, last_detection = None, float('-inf')

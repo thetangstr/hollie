@@ -8,6 +8,7 @@ from .devices import rms
 
 FORMAT = {'rate': 16000, 'width': 2, 'channels': 1}
 BYTES_PER_SECOND = 32000
+CHIME_IGNORE_S = 0.5  # length of the start chime as heard by the mic
 VAD_SILENCE_S = 0.7  # Silero is reliable enough to end sooner than the loudness threshold (1.0 s)
 
 
@@ -54,12 +55,13 @@ class WakeClient:
 
 
 class UtteranceCollector:
-    def __init__(self, threshold=300, silence_s=1.0, max_s=8.0, no_speech_s=4.0, is_speech=None):
+    def __init__(self, threshold=300, silence_s=1.0, max_s=8.0, no_speech_s=4.0, is_speech=None, ignore_s=0.0):
         self.threshold = threshold
         self.is_speech = is_speech or (lambda chunk: rms(chunk) > self.threshold)
         self.silence_bytes = int(silence_s * BYTES_PER_SECOND)
         self.max_bytes = int(max_s * BYTES_PER_SECOND)
         self.no_speech_bytes = int(no_speech_s * BYTES_PER_SECOND)
+        self.ignore_bytes = int(ignore_s * BYTES_PER_SECOND)  # Hollie's own start chime is not speech
         self.parts, self.total, self.quiet, self.voiced = [], 0, 0, False
 
     @property
@@ -67,9 +69,13 @@ class UtteranceCollector:
         return b''.join(self.parts)
 
     def feed(self, chunk):
+        in_chime = self.total < self.ignore_bytes
         self.parts.append(chunk)
         self.total += len(chunk)
-        if self.is_speech(chunk):
+        speech = self.is_speech(chunk)  # always run it, so the VAD keeps its state
+        if in_chime:
+            pass
+        elif speech:
             self.voiced, self.quiet = True, 0
         elif self.voiced:
             self.quiet += len(chunk)

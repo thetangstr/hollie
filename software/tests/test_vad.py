@@ -82,6 +82,16 @@ class SilenceWaitTests(unittest.TestCase):
             n += 1
         self.assertEqual(n + 1, 5 + 9)   # 9 × 80 ms ≥ 0.7 s
 
+class ChimeTests(unittest.TestCase):
+    def test_chime_at_start_is_not_speech(self):
+        # 0.4 s "speech" (the chime), 1 s quiet, then the real question: capture must not end at the chime
+        script = iter([True] * 5 + [False] * 13 + [True] * 20 + [False] * 100)
+        c = UtteranceCollector(is_speech=lambda chunk: next(script), silence_s=0.7, ignore_s=0.5)
+        n = 1
+        while not c.feed(pcm(1280)):
+            n += 1
+        self.assertEqual(n, 5 + 13 + 20 + 9)
+
 MODEL = Path(os.environ.get('SILERO_MODEL', Path.home()/'hollie-assistant/models/silero_vad.onnx'))
 SAMPLE = Path(__file__).parent/'data/question_16k.wav'
 
