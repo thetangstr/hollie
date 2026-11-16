@@ -14,8 +14,17 @@ log = logging.getLogger('hollie')
 _DONE = object()
 
 
+FIRST_CHUNK_CHARS = 60  # a longer first sentence is split at its first pause so she starts talking sooner
+
+
 def split_sentences(text):
-    return [s.strip() for s in re.split(r'(?<=[.!?。！？])\s+', text.strip()) if s.strip()]
+    parts = [s.strip() for s in re.split(r'(?<=[.!?。！？])\s+', text.strip()) if s.strip()]
+    if parts and len(parts[0]) > FIRST_CHUNK_CHARS:
+        m = re.search(r'[,:;，：；]\s+', parts[0][15:])
+        if m:
+            cut = 15 + m.end()
+            parts[0:1] = [parts[0][:cut].strip(), parts[0][cut:].strip()]
+    return parts
 
 
 def play_samples(samples, rate, cancel, directory=None):

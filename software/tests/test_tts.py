@@ -27,6 +27,13 @@ class TTSTests(unittest.TestCase):
         self.assertEqual(split_sentences('  '), [])
         self.assertEqual(split_sentences('It costs 3.50 dollars.'), ['It costs 3.50 dollars.'])
 
+    def test_long_first_sentence_is_split_at_a_pause(self):
+        long = 'There are seven continents: Africa, Antarctica, Asia, Europe, North America, South America and Oceania.'
+        self.assertEqual(split_sentences(long + ' That is common.'),
+                         ['There are seven continents:', 'Africa, Antarctica, Asia, Europe, North America, South America and Oceania.',
+                          'That is common.'])
+        self.assertEqual(split_sentences('Short one, with a comma. Next.'), ['Short one, with a comma.', 'Next.'])
+
     def test_speaks_sentences_in_order(self):
         engine, player = FakeEngine(), Player()
         KokoroVoice(None, None, voice='af_heart', speed=1.1, engine=engine, play=player).speak('One. Two. Three.', Event())
