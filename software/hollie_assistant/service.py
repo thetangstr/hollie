@@ -7,6 +7,7 @@ import argparse
 from datetime import datetime, timezone
 import json
 import logging
+import signal
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 import subprocess
@@ -200,6 +201,7 @@ def run_forever(settings):
     handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(message)s'))
     log.addHandler(handler)
     log.setLevel(logging.INFO)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # run finally-blocks so ffmpeg is reaped
     hollie = build(settings)
     hollie.set_state('idle')
     wake = WakeClient(settings.wake_names)
