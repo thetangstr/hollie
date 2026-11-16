@@ -17,7 +17,7 @@ import time
 from .brain import Brain, agy_settings, speakable
 from .calendar_speech import local_day, say_day
 from .config import private_write
-from .devices import CameraError, MicError, MicStream, grab_frame
+from .devices import CameraError, LevelMeter, MicError, MicStream, grab_frame
 from .router import route
 from .service_config import ServiceSettings
 
@@ -205,6 +205,7 @@ def run_forever(settings):
     wake = WakeClient(settings.wake_names)
     mic = MicStream(settings)
     announced_mic_loss = False
+    meter = LevelMeter()
     log.info('started wake=%s', ','.join(settings.wake_names))
 
     def transcribe_and_dispatch(pcm):
@@ -225,6 +226,9 @@ def run_forever(settings):
                     log.info('microphone back')
                     hollie.set_state('idle')
                 hollie.check_stop_request()
+                level = meter.feed(chunk)
+                if level is not None:
+                    log.info('mic peak_rms=%d', level)
                 if collector is not None:
                     if collector.feed(chunk):
                         _chime(CHIME_END)

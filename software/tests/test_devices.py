@@ -78,3 +78,17 @@ class DeviceTests(unittest.TestCase):
     def test_rms(self):
         self.assertEqual(rms(b'\0\0' * 10), 0.0)
         self.assertAlmostEqual(rms((1000).to_bytes(2, 'little', signed=True) * 10), 1000.0)
+
+
+class LevelMeterTests(unittest.TestCase):
+    def test_reports_peak_once_per_window(self):
+        from hollie_assistant.devices import LevelMeter
+        t = [0.0]
+        m = LevelMeter(window_s=60, clock=lambda: t[0])
+        loud = (500).to_bytes(2, 'little', signed=True) * 1280
+        self.assertIsNone(m.feed(b'\0\0' * 1280))
+        self.assertIsNone(m.feed(loud))
+        t[0] = 61
+        self.assertEqual(round(m.feed(b'\0\0' * 1280)), 500)
+        t[0] = 62
+        self.assertIsNone(m.feed(b'\0\0' * 1280))

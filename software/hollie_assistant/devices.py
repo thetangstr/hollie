@@ -74,3 +74,17 @@ class MicStream:
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait()
+
+
+class LevelMeter:
+    """Peak microphone RMS per window, for the log (a number only, never audio)."""
+    def __init__(self, window_s=60, clock=time.monotonic):
+        self.window_s, self.clock = window_s, clock
+        self.start, self.peak = clock(), 0.0
+
+    def feed(self, chunk):
+        self.peak = max(self.peak, rms(chunk))
+        if self.clock() - self.start < self.window_s:
+            return None
+        peak, self.peak, self.start = self.peak, 0.0, self.clock()
+        return peak
