@@ -58,10 +58,15 @@ def calendar_lines(events, timezone_name):
     lines = []
     for e in sorted(events, key=lambda e: e['start']):
         if e.get('all_day'):
-            when = f"{date.fromisoformat(e['start'][:10]):%a %Y-%m-%d} all day"
+            first, last = date.fromisoformat(e['start'][:10]), date.fromisoformat(e['end'][:10]) - timedelta(days=1)
+            when = f"{first:%a %Y-%m-%d}" + (f" through {last:%a %Y-%m-%d}" if last > first else '') + ' all day'
         else:
-            start = datetime.fromisoformat(e['start'].replace('Z', '+00:00')).astimezone(ZoneInfo(timezone_name))
-            when = f"{start:%a %Y-%m-%d} {spoken_time(e['start'], timezone_name)} to {spoken_time(e['end'], timezone_name)}"
+            tz = ZoneInfo(timezone_name)
+            start = datetime.fromisoformat(e['start'].replace('Z', '+00:00')).astimezone(tz)
+            end = datetime.fromisoformat(e['end'].replace('Z', '+00:00')).astimezone(tz)
+            end_day = f"{end:%a %Y-%m-%d} " if end.date() != start.date() else ''
+            when = (f"{start:%a %Y-%m-%d} {spoken_time(e['start'], timezone_name)} to "
+                    f"{end_day}{spoken_time(e['end'], timezone_name)}")
         flat = lambda s: ' '.join(str(s).split())  # event text can't start new instruction lines
         where = f" (at {flat(e['location'])})" if e.get('location') else ''
         lines.append(f"{when}: {flat(e['summary'])}{where}")

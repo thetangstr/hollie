@@ -19,7 +19,7 @@ import time
 
 from .brain import Brain, agy_settings, speakable
 from .calendar import CalendarDay
-from .calendar_speech import calendar_lines, local_day, say_day
+from .calendar_speech import calendar_lines, local_day, say_day, spoken_time
 from .config import private_write
 from .hearing import HearingLog
 from .devices import CameraError, LevelMeter, MicError, MicStream, grab_frame
@@ -156,8 +156,9 @@ class Hollie:
         if not self.usage.allows():
             return local
         lines = calendar_lines(events.events, tz)
-        question = (f"The family calendar for the next {CALENDAR_DAYS} days (today is {today:%A %Y-%m-%d}; times are "
-                    f"local):\n" + ('\n'.join(lines) or 'No events.') +
+        now = spoken_time(datetime.now(timezone.utc).isoformat(), tz)
+        question = (f"The family calendar for the next {CALENDAR_DAYS} days (today is {today:%A %Y-%m-%d} and it is now "
+                    f"{now}; times are local):\n" + ('\n'.join(lines) or 'No events.') +
                     "\nAnswer only from these events; if the answer isn't there, say it isn't on the family calendar. "
                     "Do not search the web for this. "
                     f"Question: {text}")

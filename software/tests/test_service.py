@@ -475,6 +475,8 @@ class FastBrainServiceTests(ServiceBase):
         h = self.make(brain, calendar=RangeCalendar())
         h.answer("what's on the calendar today", Event())
         self.assertIn('Do not search the web', brain.calls[0][0])
+        import re
+        self.assertRegex(brain.calls[0][0], r'it is now \d{1,2}(:\d\d)? (AM|PM)|it is now (noon|midnight)')
 
     def test_turn_logs_stage_timings(self):
         log = FakeTurnLog()
