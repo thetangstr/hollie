@@ -43,8 +43,7 @@ def main(argv):
     turns_path, log_path = argv[0], argv[1]
     since = argv[argv.index('--since')+1] if '--since' in argv else ''
     turns = [t for t in map(json.loads, open(turns_path, encoding='utf-8')) if 'brain' in t and t['at'] >= since]
-    log_lines = [l for l in open(log_path, encoding='utf-8') if l[:19].replace(' ', 'T') >= since[:19].replace('+00:00', '')
-                 or not since]
+    log_lines = open(log_path, encoding='utf-8').readlines()  # local time; pair the most recent turns by order
     audio = first_audio_per_turn(log_lines)[-len(turns):] if turns else []
     rows = []
     for i, (t, a) in enumerate(zip(turns, audio), 1):
