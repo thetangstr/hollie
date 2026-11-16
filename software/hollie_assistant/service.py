@@ -225,9 +225,9 @@ def run_forever(settings):
     mic = MicStream(settings)
     announced_mic_loss = False
     meter = LevelMeter()
+    hearing = HearingLog(settings.hearing_dir, settings.debug_keep) if settings.debug_hearing else None
     log.info('started wake=%s hearing_log=%s', ','.join(settings.wake_names), 'on' if hearing else 'off')
 
-    hearing = HearingLog(settings.hearing_dir, settings.debug_keep) if settings.debug_hearing else None
     while True:
         collector, last_detection = None, float('-inf')
         try:

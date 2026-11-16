@@ -215,3 +215,25 @@ class ServiceTests(unittest.TestCase):
         written = self.s.status_file.read_text()
         self.assertEqual(json.loads(written)['last_route'], 'general')
         self.assertNotIn('joke', written)
+
+
+class RunForeverStartTests(unittest.TestCase):
+    def test_starts_with_hearing_log_on(self):
+        import logging, types
+        import hollie_assistant.service as svc
+
+        class Stop(Exception): pass
+        class Mic:
+            def __init__(self, *a, **k): pass
+            def chunks(self): raise Stop()
+        saved = svc.MicStream, svc.build, svc.signal.signal
+        svc.MicStream, svc.build = Mic, lambda s: types.SimpleNamespace(set_state=lambda st: None)
+        svc.signal.signal = lambda *a: None
+        with tempfile.TemporaryDirectory() as t:
+            try:
+                with self.assertRaises(Stop):
+                    svc.run_forever(ServiceSettings(home=Path(t), debug_hearing=True))
+                self.assertIn('hearing_log=on', (Path(t)/'state/hollie.log').read_text())
+            finally:
+                svc.MicStream, svc.build, svc.signal.signal = saved
+                for h in list(svc.log.handlers): svc.log.removeHandler(h); h.close()
