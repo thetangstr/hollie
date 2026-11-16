@@ -22,7 +22,8 @@ def preamble(settings):
 
 
 DENY = ['write_file(*)', 'command(*)', 'unsandboxed(*)', 'read_url(*)', 'execute_url(*)',
-        'download_url(*)', 'mcp(*)']
+        'download_url(*)', 'mcp(*)', 'browser(*)', 'subagent(*)', 'invoke_subagent(*)']
+# browser/subagent added after a live probe (2026-11-16): the image-generator subagent ran despite the other denies
 
 
 @dataclass(frozen=True)

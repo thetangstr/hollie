@@ -444,6 +444,16 @@ class FastBrainServiceTests(ServiceBase):
         dispatch_capture(h, b'\x01\x00', None, early_only=True)
         self.assertEqual((h.got, h.idled), ([], 1))
 
+    def test_calendar_prompt_forbids_web_search(self):
+        class RangeCalendar:
+            def list_range(self, calendar_id, start, days, tz):
+                from hollie_assistant.calendar import CalendarDay
+                return CalendarDay(True, calendar_id, 'Family', start.isoformat(), tz, 'now', [], '')
+        brain = FakeBrain()
+        h = self.make(brain, calendar=RangeCalendar())
+        h.answer("what's on the calendar today", Event())
+        self.assertIn('Do not search the web', brain.calls[0][0])
+
     def test_turn_logs_stage_timings(self):
         log = FakeTurnLog()
         tts = FakeTTS()

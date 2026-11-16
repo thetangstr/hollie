@@ -62,6 +62,7 @@ def calendar_lines(events, timezone_name):
         else:
             start = datetime.fromisoformat(e['start'].replace('Z', '+00:00')).astimezone(ZoneInfo(timezone_name))
             when = f"{start:%a %Y-%m-%d} {spoken_time(e['start'], timezone_name)} to {spoken_time(e['end'], timezone_name)}"
-        where = f" (at {e['location']})" if e.get('location') else ''
-        lines.append(f"{when}: {e['summary']}{where}")
+        flat = lambda s: ' '.join(str(s).split())  # event text can't start new instruction lines
+        where = f" (at {flat(e['location'])})" if e.get('location') else ''
+        lines.append(f"{when}: {flat(e['summary'])}{where}")
     return lines

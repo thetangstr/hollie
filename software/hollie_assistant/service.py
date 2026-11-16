@@ -159,6 +159,7 @@ class Hollie:
         question = (f"The family calendar for the next {CALENDAR_DAYS} days (today is {today:%A %Y-%m-%d}; times are "
                     f"local):\n" + ('\n'.join(lines) or 'No events.') +
                     "\nAnswer only from these events; if the answer isn't there, say it isn't on the family calendar. "
+                    "Do not search the web for this. "
                     f"Question: {text}")
         bridge = self._bridge(text, cancel)
         try:

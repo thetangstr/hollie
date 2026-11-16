@@ -17,7 +17,8 @@ class BrainTests(unittest.TestCase):
             'useG1Credits': False, 'toolPermission': 'request-review',
             'permissions': {'allow': ['read_file(/w/)'],
                             'deny': ['write_file(*)', 'command(*)', 'unsandboxed(*)', 'read_url(*)',
-                                     'execute_url(*)', 'download_url(*)', 'mcp(*)']}})
+                                     'execute_url(*)', 'download_url(*)', 'mcp(*)', 'browser(*)',
+                                     'subagent(*)', 'invoke_subagent(*)']}})
 
     def test_command_shape(self):
         cmd = agy_command(self.s, 'hello', None)
