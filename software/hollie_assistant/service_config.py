@@ -35,6 +35,8 @@ class ServiceSettings:
     @property
     def stop_request(self): return self.state_dir/'stop.request'
     @property
+    def listen_request(self): return self.state_dir/'listen.request'
+    @property
     def hearing_dir(self): return self.state_dir/'heard'
     @property
     def calendar_token_file(self): return self.home/'secrets/calendar-token.json'

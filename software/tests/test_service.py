@@ -217,6 +217,22 @@ class ServiceTests(unittest.TestCase):
     def test_detection_when_idle_collects(self):
         self.assertTrue(self.make().on_detection())
 
+    def test_listen_request_file(self):
+        h = self.make()
+        self.assertFalse(h.check_listen_request())
+        self.s.state_dir.mkdir(parents=True, exist_ok=True)
+        self.s.listen_request.touch()
+        self.assertTrue(h.check_listen_request())
+        self.assertFalse(self.s.listen_request.exists())
+        self.assertFalse(h.check_listen_request())
+
+    def test_listen_cli_touches_request(self):
+        from hollie_assistant.service import main
+        cfg = Path(self.tmp.name)/'config.json'
+        cfg.write_text(json.dumps({'home': self.tmp.name}))
+        main(['listen', '--config', str(cfg)])
+        self.assertTrue(self.s.listen_request.exists())
+
     def test_stop_request_file(self):
         h = self.make()
         h.current_cancel = Event()

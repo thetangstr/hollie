@@ -160,6 +160,14 @@ class Hollie:
             if self.current_cancel:
                 self.current_cancel.set()
 
+    def check_listen_request(self):
+        """Test hook: `hollie listen` starts a capture as if the wake word had been heard."""
+        path = self.settings.listen_request
+        if not path.exists():
+            return False
+        path.unlink(missing_ok=True)
+        return True
+
     def cancel_idle(self):
         """No speech after the wake word: return to idle without saying anything."""
         if not self.busy:
@@ -267,6 +275,8 @@ def run_forever(settings):
                         collector = None
                     continue
                 name = wake.feed(chunk)
+                if hollie.check_listen_request():
+                    name = 'listen-request'
                 if name and time.monotonic() - last_detection >= WAKE_REFRACTORY_S:
                     last_detection = time.monotonic()
                     log.info('wake name=%s state=%s', name, hollie.state)
@@ -289,7 +299,7 @@ def run_forever(settings):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='hollie')
-    parser.add_argument('command', choices=['run', 'stop', 'status'])
+    parser.add_argument('command', choices=['run', 'stop', 'status', 'listen'])
     parser.add_argument('--config', default=str(Path.home()/'hollie-assistant/config.json'))
     args = parser.parse_args(argv)
     path = Path(args.config)
@@ -297,6 +307,10 @@ def main(argv=None):
     if args.command == 'stop':
         settings.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         settings.stop_request.touch()
+        return 0
+    if args.command == 'listen':
+        settings.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        settings.listen_request.touch()
         return 0
     if args.command == 'status':
         print(settings.status_file.read_text() if settings.status_file.exists() else '{"state": "unknown"}')
