@@ -253,3 +253,45 @@
 - [ ] **Step 3: 24-hour unattended run**: `status.json` shows no stuck `thinking`/`speaking` state > 60 s; log shows restarts, if any, recovered.
 - [ ] **Step 4: Operator guide** from observed behaviour: start/stop/status commands, where logs live, re-signing agy (`ssh -t … agy`), what each spoken error means, reboot behaviour.
 - [ ] **Step 5: Whole-branch review** (one fresh reviewer), fix important findings, rerun the suite, record the quota-exhausted path as “simulated only” unless it happened live. Commit.
+
+---
+
+## Phase 1b — listening quality (added 2026-11-16, owner-approved; runs before Task 10)
+
+Spec: the *Amendment 2026-11-16* section. Execution order: 14 → 15 → 16 → 17, then Task 9's remaining live acceptance, then Task 12 (training has already started on the Studio). The mic-hardware decision goes on the tracker as an ask after Task 17.
+
+### Task 14: Hearing log (test mode) and wake-detection logging
+
+**Files:** Create `software/hollie_assistant/hearing.py`, `software/tests/test_hearing.py`. Modify `service_config.py` (+ `debug_hearing: bool = False`, `debug_keep: int = 200`, property `hearing_dir = state_dir/'heard'`), `service.py`.
+
+**Interfaces:** Produces `HearingLog(directory, keep, clock=time.time).record(pcm: bytes, text: str, route: str) -> Path` (writes `<ms>.wav`, 16 kHz mono s16; appends `{"at","file","text","route","seconds","peak_rms"}` to `heard.jsonl`; dir 0700, files 0600; deletes the oldest WAVs beyond `keep`).
+
+- [ ] Tests first: `test_record_writes_wav_and_line`, `test_prunes_oldest_beyond_keep`, `test_files_are_private`; config tests `test_debug_hearing_defaults_off` and `test_debug_keep_must_be_positive`; service test `test_hearing_only_when_enabled` (the dispatch helper calls `record` only when `debug_hearing`). Run → FAIL. Implement → PASS.
+- [ ] `run_forever` logs `wake name=<name>` for every detection, `wake ignored` when suppressed, and `capture seconds=<s> voiced=<bool>` when a capture ends. The debug window shows the last heard text when the log is on.
+- [ ] Full suite green; commit "Add an opt-in hearing log and log wake detections".
+
+### Task 15: Ignore Hollie's own voice
+
+**Files:** Modify `service.py`, `tests/test_service.py`.
+
+**Interfaces:** `Hollie.hears_wake(now) -> bool` is False while `state == 'speaking'` or `now < spoke_until + ECHO_TAIL_S` (1.5). `_turn` sets `spoke_until = clock()` after `tts.speak` returns. `on_detection` returns False (and cancels nothing) when `hears_wake` is False.
+
+- [ ] Tests first: `test_wake_ignored_while_speaking` (no cancel), `test_wake_ignored_inside_echo_tail` (1.0 s after → False), `test_wake_heard_after_tail` (2.0 s → True). Replace the Task 8 barge-in test with the first one (ruling ledgered). FAIL → implement → PASS; full suite; commit "Ignore wake words in Hollie's own voice".
+
+### Task 16: Silero VAD end-of-speech
+
+**Files:** Create `software/hollie_assistant/vad.py`, `software/tests/test_vad.py`, `software/requirements.txt` (`numpy`, `onnxruntime`). Modify `listen.py` (`UtteranceCollector(is_speech=None, …)`: when `None`, the RMS threshold applies), `service.py`, `deploy/deploy.sh`, `deploy/com.hollie.voice.plist`.
+
+**Interfaces:** `SileroVAD(model_path, threshold=0.5, session=None)`; `.is_speech(chunk: bytes) -> bool` splits 16 kHz s16 audio into 512-sample windows (carrying the remainder across calls), keeps the model state between windows, and returns True if any window's probability ≥ threshold; `.reset()`. `load_vad(settings) -> SileroVAD | None` (None plus a log line if onnxruntime or the model is missing).
+
+- [ ] Tests first, with a fake session: windowing and remainder carry, state passed back, threshold; collector with an injected `is_speech`: ends after 1.0 s of non-speech once voiced, gives up after `no_speech_s`. Then a real-model test (skipped without onnxruntime): a `say`-generated question WAV is speech, and 2 s of zeros is not. FAIL → implement → PASS.
+- [ ] Deploy: `uv venv --python 3.12 ~/hollie-assistant/venv` plus requirements; the Silero v5 ONNX model goes in `~/hollie-assistant/models/silero_vad.onnx` with its sha256 recorded in deploy.sh; the plist runs the venv python. Verify the log says `vad=silero`.
+- [ ] Full suite green; commit "Detect end of speech with Silero VAD".
+
+### Task 17: Speech-to-text side-by-side and upgrade
+
+**Files:** Create `software/tools/stt_compare.py`, `docs/hardware-checks/hollie-voice-2026-11/stt-compare.md`.
+
+- [ ] Sample set: 20 household questions played from the Studio speaker in 3 voices at about 1.5 m, captured through the hearing log, plus any owner clips. Expected texts are kept beside them on the M1 only.
+- [ ] Candidates on the M1: faster-whisper `tiny.en` (current), `base.en`, `small.en`, `distil-small.en` (int8), and Apple on-device recognition if a small Swift CLI works on macOS 26. Report WER, median and p90 latency, and RAM for each.
+- [ ] Pick the lowest WER with p90 ≤ 1.0 s for a 3 s clip. Back up `com.smart-home.whisper.plist`, switch the model (or the backend), and confirm live. Record the results in `stt-compare.md` (scores only, no transcripts); commit.

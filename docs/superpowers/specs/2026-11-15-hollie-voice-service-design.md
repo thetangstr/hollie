@@ -126,3 +126,16 @@ Reuse: `audio.py` (Wyoming client), `calendar.py`, `oauth.py`, `config.py` `priv
 - agy self-updates in the background; a behaviour change could break parsing. Pin checks: the adapter validates the JSON envelope and fails loudly.
 - 8.7k input tokens of agent preamble per call consumes quota faster than a plain chat would.
 - Webcam mic far-field accuracy is unknown; a ReSpeaker-class array may be needed for Phase 4's long-term bar.
+
+## Amendment 2026-11-16 — listening quality (owner-approved)
+
+Live testing showed wrong answers (the question was misheard) and a second, unasked answer (Hollie likely heard herself). The owner approved these changes:
+
+1. **Hearing log (test mode).** A config switch, off by default, saves each post-wake recording (WAV) with its transcript and route on the M1 only (`state/heard/`, mode 600, newest 200 kept). It's used to diagnose problems and to build the speech-to-text test set. This overrides "no audio or transcripts written to disk" **only while the switch is on**. Wake detections are always logged as a line with no content.
+2. **Ignore her own voice.** Wake detections are ignored while Hollie speaks and for 1.5 s after. This drops the "stop while speaking" barge-in, which was best effort, until echo cancellation exists. Stop while thinking is still guaranteed.
+3. **Silero VAD for end-of-speech.** It replaces the fixed loudness threshold. It needs `onnxruntime` and `numpy`, so the service moves to its own venv on the M1. This overrides "stdlib only" for this service. If the VAD can't load, the service falls back to the loudness threshold and logs that.
+4. **Speech-to-text upgrade** after a side-by-side test on recorded samples: lowest word error, with p90 latency ≤ 1.0 s for a 3 s clip on the M1.
+5. **"Hey Hollie"** replaces "Hey Jarvis" as soon as the custom model passes (Phase 4 moved up).
+6. **Microphone hardware** is the owner's decision, after 1–5 have been measured.
+
+A separate design will cover the layered brain (reflex → small on-device model → Antigravity): `2026-11-16-hollie-brain-layers-design.md`, pending owner approval.
