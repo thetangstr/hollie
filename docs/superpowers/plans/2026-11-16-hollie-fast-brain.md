@@ -200,3 +200,29 @@
     - the Studio-off check passes.
   - If it fails, set `fast_brain_url` back to `''`, redeploy, and report.
 - [ ] **Step 7: Commit** `"Measure the fast brain before and after"`.
+
+### Task 5: Fixes from the before/after run (owner: "keep pushing")
+
+Findings from `fast-brain-ab.md`:
+- "Can you stop talking?" was answered instead of stopping.
+- "Should I invest…" was refused instead of handed off.
+- Two hand-offs got no bridge because the Studio was slow (busy training, 2.3 s queue) and hit the 2.5 s limit.
+- First sound was later than predicted.
+
+**Files:** Modify `router.py`, `fast_brain.py`, `service.py`, `tts.py`, `listen.py`, and their tests.
+
+- [ ] **Stop and status phrases.** These whole utterances route to `stop`: "can you stop talking", "please stop", "stop please", "be quiet", "quiet please", "that's enough", "shush". "are you there hollie/holly" and "hollie/holly are you there" route to `status`. Test: `test_more_stop_and_status_phrases`.
+- [ ] **Firmer hand-off.**
+  - The prompt adds: "Never give medical, legal, financial or investment advice yourself, not even a refusal: call ask_big_brain."
+  - `ask_big_brain` takes no arguments; the question is already known, and that saves about 0.4 s of output.
+  - Test: `test_ask_big_brain_has_no_arguments`.
+- [ ] **Slow Studio still gets a bridge.**
+  - A timeout returns `Decision('slow')`. Refused, HTTP error and bad JSON stay `unavailable`.
+  - `answer()` speaks the bridge on `slow` as well as on `handoff`.
+  - Tests: `test_timeout_is_slow`, `test_slow_speaks_bridge`.
+- [ ] **Bridge pre-rendered.**
+  - `KokoroVoice.prepare(texts)` synthesizes and caches fixed lines at start-up, and `speak` uses the cache for an exact match.
+  - Test: `test_prepared_line_skips_synthesis`.
+- [ ] **Silence wait 0.7 s** when Silero is in use (`UtteranceCollector(silence_s=0.7)`); the loudness fallback keeps 1.0 s. Test: `test_vad_silence_is_0_7`.
+- [ ] Deploy, rerun the 30 questions in Kokoro voices, run the Studio-off check, and update `fast-brain-ab.md`.
+- [ ] **Deferred:** stream the fast brain's first sentence to the voice. It only helps answers longer than one sentence; revisit after this run.
