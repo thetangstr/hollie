@@ -1,14 +1,18 @@
 """One always-open audio output. It plays silence when Hollie is quiet, so the Mac's headphone output and the
 speaker's amplifier never power down between sentences (that power-down clipped the start of her replies)."""
 from collections import deque
+import logging
 from threading import Event, Lock
 
 import numpy as np
 
+log = logging.getLogger('hollie')
+
 
 def _open_sounddevice(callback, rate):
     import sounddevice
-    return sounddevice.OutputStream(samplerate=rate, channels=1, dtype='float32', callback=callback, blocksize=1024)
+    return sounddevice.OutputStream(samplerate=rate, channels=1, dtype='float32', callback=callback, blocksize=1024,
+                                     latency='high')  # bigger buffer: a busy CPU doesn't punch gaps in speech
 
 
 class ContinuousPlayer:
@@ -16,10 +20,13 @@ class ContinuousPlayer:
         self.rate = rate
         self.pending, self.lock, self.idle = deque(), Lock(), Event()
         self.idle.set()
+        self.underflows = 0
         self.stream = (open_stream or _open_sounddevice)(self._callback, rate)
         self.stream.start()
 
     def _callback(self, outdata, frames, time_info, status):
+        if status is not None and getattr(status, 'output_underflow', False):
+            self.underflows += 1
         out = outdata[:, 0]
         filled = 0
         with self.lock:
@@ -37,6 +44,14 @@ class ContinuousPlayer:
                 self.idle.set()
 
     def play(self, samples, rate, cancel):
+        before = self.underflows
+        try:
+            self._play(samples, rate, cancel)
+        finally:
+            if self.underflows > before:
+                log.warning('audio underflow count=%d', self.underflows-before)
+
+    def _play(self, samples, rate, cancel):
         audio = np.asarray(samples, dtype=np.float32)
         if rate != self.rate and len(audio):
             n = int(round(len(audio)*self.rate/rate))

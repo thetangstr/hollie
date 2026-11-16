@@ -56,5 +56,29 @@ class PlayerTests(unittest.TestCase):
         self.assertTrue(done.wait(1))
 
 
+class UnderflowTests(unittest.TestCase):
+    def test_underflows_are_counted(self):
+        streams = []
+        p = ContinuousPlayer(rate=24000, open_stream=lambda cb, rate: streams.append(FakeStream(cb, rate)) or streams[-1])
+        class Status:
+            output_underflow = True
+        out = np.zeros((480, 1), dtype=np.float32)
+        streams[0].callback(out, 480, None, Status())
+        streams[0].callback(out, 480, None, None)
+        self.assertEqual(p.underflows, 1)
+
+    def test_default_stream_uses_high_latency(self):
+        import sys, types
+        seen = {}
+        sd = types.ModuleType('sounddevice')
+        class OutputStream:
+            def __init__(self, **kw): seen.update(kw)
+            def start(self): pass
+        sd.OutputStream = OutputStream
+        sys.modules['sounddevice'] = sd
+        self.addCleanup(sys.modules.pop, 'sounddevice')
+        ContinuousPlayer(rate=24000)
+        self.assertEqual(seen['latency'], 'high')
+
 if __name__ == '__main__':
     unittest.main()

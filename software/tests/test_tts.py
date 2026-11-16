@@ -89,6 +89,26 @@ if __name__ == '__main__':
     unittest.main()
 
 
+class KokoroThreadsTests(unittest.TestCase):
+    def test_engine_session_uses_two_threads(self):
+        import sys, types
+        from hollie_assistant.tts import kokoro_engine
+        seen = {}
+        ort = types.ModuleType('onnxruntime')
+        class SessionOptions: pass
+        ort.SessionOptions = SessionOptions
+        ort.InferenceSession = lambda path, sess_options, providers: seen.update(path=path, opts=sess_options) or 'session'
+        ko = types.ModuleType('kokoro_onnx')
+        class Kokoro:
+            @staticmethod
+            def from_session(session, voices): seen.update(session=session, voices=voices); return 'engine'
+        ko.Kokoro = Kokoro
+        sys.modules['onnxruntime'], sys.modules['kokoro_onnx'] = ort, ko
+        self.addCleanup(sys.modules.pop, 'onnxruntime'); self.addCleanup(sys.modules.pop, 'kokoro_onnx')
+        self.assertEqual(kokoro_engine('m.onnx', 'v.bin', threads=2), 'engine')
+        self.assertEqual((seen['opts'].intra_op_num_threads, seen['opts'].inter_op_num_threads), (2, 1))
+        self.assertEqual((seen['path'], seen['session'], seen['voices']), ('m.onnx', 'session', 'v.bin'))
+
 class BuildVoiceTests(unittest.TestCase):
     def _build(self, **kw):
         import sys, tempfile, types
@@ -98,12 +118,14 @@ class BuildVoiceTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         return service.build(ServiceSettings(home=Path(self.tmp.name), **kw))
 
+    def _fake_engine(self):
+        from unittest import mock
+        patcher = mock.patch('hollie_assistant.tts.kokoro_engine', lambda *a, **k: FakeEngine())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_kokoro_wraps_piper_backup(self):
-        import sys, types
-        fake = types.ModuleType('kokoro_onnx')
-        fake.Kokoro = lambda model, voices: FakeEngine()
-        sys.modules['kokoro_onnx'] = fake
-        self.addCleanup(sys.modules.pop, 'kokoro_onnx')
+        self._fake_engine()
         h = self._build()
         self.assertIsInstance(h.tts, FallbackTTS)
         self.assertEqual(h.tts.primary.voice, 'af_heart')
@@ -112,14 +134,13 @@ class BuildVoiceTests(unittest.TestCase):
 
     def test_kokoro_plays_through_continuous_stream(self):
         import sys, types
-        fake = types.ModuleType('kokoro_onnx'); fake.Kokoro = lambda model, voices: FakeEngine()
+        self._fake_engine()
         sd = types.ModuleType('sounddevice')
         class OutputStream:
             def __init__(self, **kw): self.kw = kw
             def start(self): pass
         sd.OutputStream = OutputStream
-        sys.modules['kokoro_onnx'], sys.modules['sounddevice'] = fake, sd
-        self.addCleanup(sys.modules.pop, 'kokoro_onnx')
+        sys.modules['sounddevice'] = sd
         self.addCleanup(sys.modules.pop, 'sounddevice')
         from hollie_assistant.audio_out import ContinuousPlayer
         voice = self._build().tts.primary

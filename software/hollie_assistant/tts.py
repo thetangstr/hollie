@@ -41,12 +41,21 @@ def play_samples(samples, rate, cancel, directory=None):
         Path(path).unlink(missing_ok=True)
 
 
+def kokoro_engine(model_path, voices_path, threads=2):
+    """Kokoro on a limited number of cores, so speech generation can't starve the audio output."""
+    import onnxruntime
+    from kokoro_onnx import Kokoro
+    opts = onnxruntime.SessionOptions()
+    opts.intra_op_num_threads, opts.inter_op_num_threads = threads, 1
+    session = onnxruntime.InferenceSession(str(model_path), sess_options=opts, providers=['CPUExecutionProvider'])
+    return Kokoro.from_session(session, str(voices_path))
+
+
 class KokoroVoice:
     def __init__(self, model_path, voices_path, voice='af_heart', speed=1.0, engine=None, play=None, lang='en-us',
                  lead_s=0.25):
         if engine is None:
-            from kokoro_onnx import Kokoro
-            engine = Kokoro(str(model_path), str(voices_path))
+            engine = kokoro_engine(model_path, voices_path)
         self.engine, self.voice, self.speed, self.lang = engine, voice, speed, lang
         self.play = play or play_samples
         self.lead_s = lead_s  # silence before the first sentence: the speaker's amp wakes up during it
