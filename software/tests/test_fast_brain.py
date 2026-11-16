@@ -87,5 +87,19 @@ class FastBrainTests(unittest.TestCase):
         self.assertEqual(cal['function']['parameters']['properties']['day']['enum'], ['today', 'tomorrow'])
 
 
+
+class BuildFastBrainTests(unittest.TestCase):
+    def test_build_wires_fast_brain_only_when_url_set(self):
+        import tempfile
+        from pathlib import Path
+        from hollie_assistant import service
+        from hollie_assistant.service_config import ServiceSettings
+        with tempfile.TemporaryDirectory() as t:
+            self.assertIsNone(service.build(ServiceSettings(home=Path(t), tts_engine='piper')).fast)
+            h = service.build(ServiceSettings(home=Path(t), tts_engine='piper', fast_brain_url='http://127.0.0.1:9'))
+            self.assertIsInstance(h.fast, FastBrain)
+            self.assertEqual((h.fast.connect_s, h.fast.total_s), (0.4, 2.5))
+
+
 if __name__ == '__main__':
     unittest.main()

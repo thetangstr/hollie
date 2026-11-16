@@ -7,6 +7,7 @@ import argparse
 from datetime import datetime, timezone
 import json
 import logging
+import re
 import signal
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -34,6 +35,8 @@ PHRASES = {
     'calendar_unset': "The family calendar isn't set up yet.",
     'status_ok': "I'm here and listening.",
     'mic_lost': "My microphone is disconnected.",
+    'bridge_en': "Let me think about that.",
+    'bridge_zh': "我想一下。",
 }
 BRAIN_ERRORS = {'quota': 'quota', 'auth': 'auth'}
 WAKE_REFRACTORY_S = 2.0
@@ -48,26 +51,55 @@ def _spawn_thread(fn):
 
 
 class Hollie:
-    def __init__(self, settings, stt, tts, brain, calendar, camera, usage, clock=time.monotonic, spawn=_spawn_thread):
+    def __init__(self, settings, stt, tts, brain, calendar, camera, usage, clock=time.monotonic, spawn=_spawn_thread,
+                 fast=None, turn_log=None):
         self.settings, self.stt, self.tts, self.brain = settings, stt, tts, brain
         self.calendar, self.camera, self.usage, self.clock, self.spawn = calendar, camera, usage, clock, spawn
         self.state, self.last_route, self.last_error = 'idle', '', ''
         self.conversation, self.last_answer_at = None, None
         self.current_cancel = None
         self.spoke_until = float('-inf')
+        self.fast, self.turn_log = fast, turn_log
+        self.last_brain, self.bridge_at = '', None
         self.busy = False
         self.lock = Lock()
 
     # --- one request -------------------------------------------------------
+    def _shadow(self, text, kind):
+        """Record the fast brain's opinion on a keyword-routed turn, for labelling. Never acted on."""
+        if self.fast is None or self.turn_log is None:
+            return
+        def run():
+            try:
+                self.turn_log.turn(text=text, route=kind, shadow=self.fast.opinion(text))
+            except Exception as exc:
+                log.warning('shadow failed error=%s', type(exc).__name__)
+        self.spawn(run)
+
+    def _bridge(self, text, cancel):
+        """Speak a short line while agy works, so the house hears something within a few seconds."""
+        line = PHRASES['bridge_zh'] if re.search(r'[\u4e00-\u9fff]', text) else PHRASES['bridge_en']
+        def run():
+            try:
+                self.tts.speak(line, cancel)
+            finally:
+                self.spoke_until = self.clock()
+        self.bridge_at = self.clock()
+        t = Thread(target=run, daemon=True)
+        t.start()
+        return t
+
     def answer(self, text, cancel):
         r = route(text)
-        self.last_route, self.last_error = r.kind, ''
+        self.last_route, self.last_error, self.last_brain, self.bridge_at = r.kind, '', 'local', None
         if r.kind == 'empty':
             return PHRASES['didnt_catch']
         if r.kind == 'stop':
             return ''
         if r.kind == 'status':
             return PHRASES['status_ok']
+        if r.kind in ('calendar', 'vision'):
+            self._shadow(text, r.kind)
         if r.kind == 'calendar':
             if not self.settings.calendar_id or self.calendar is None:
                 return PHRASES['calendar_unset']
@@ -75,6 +107,24 @@ class Hollie:
                                          self.settings.timezone)
             self.last_error = '' if day.ok else day.error
             return say_day(day, 'tomorrow' if r.day_offset else 'today')
+        bridge = None
+        if r.kind == 'general' and self.fast is not None:
+            decision = self.fast.decide(r.question)
+            if cancel.is_set():
+                return ''
+            if decision.kind == 'answer':
+                self.last_brain = 'fast'
+                return speakable(decision.text)
+            if decision.kind == 'handoff':
+                bridge = self._bridge(text, cancel)
+        try:
+            return self._ask_agy(r, cancel)
+        finally:
+            if bridge is not None:
+                bridge.join()
+
+    def _ask_agy(self, r, cancel):
+        self.last_brain = 'agy'
         if not self.usage.allows():
             self.last_error = 'reserve'
             return PHRASES['reserve']
@@ -123,7 +173,7 @@ class Hollie:
             self.set_state('listening')
         return True
 
-    def on_utterance(self, text):
+    def on_utterance(self, text, heard_at=None):
         with self.lock:
             if self.busy:
                 if route(text).kind == 'stop' and self.current_cancel:
@@ -132,13 +182,23 @@ class Hollie:
             self.busy = True
             self.current_cancel = Event()
         cancel = self.current_cancel
-        self.spawn(lambda: self._turn(text, cancel))
+        self.spawn(lambda: self._turn(text, cancel, heard_at))
 
-    def _turn(self, text, cancel):
+    def _turn(self, text, cancel, heard_at=None):
         try:
             self.set_state('thinking')
+            started = heard_at if heard_at is not None else self.clock()
             reply = self.answer(text, cancel)
-            log.info('turn route=%s error=%s', self.last_route, self.last_error or '-')
+            answer_s = round(self.clock()-started, 2)
+            bridge_s = None if self.bridge_at is None else round(self.bridge_at-started, 2)
+            log.info('turn route=%s brain=%s error=%s answer_s=%.2f', self.last_route, self.last_brain or '-',
+                     self.last_error or '-', answer_s)
+            if self.turn_log is not None:
+                try:
+                    self.turn_log.turn(text=text, route=self.last_route, brain=self.last_brain, answer=reply,
+                                       error=self.last_error, answer_s=answer_s, bridge_s=bridge_s)
+                except OSError as exc:
+                    log.warning('turn log failed error=%s', type(exc).__name__)
             if reply and not cancel.is_set():
                 self.set_state('speaking')
                 try:
@@ -190,7 +250,7 @@ def _chime(path):
         pass
 
 
-def dispatch_capture(hollie, pcm, hearing):
+def dispatch_capture(hollie, pcm, hearing, heard_at=None):
     """Transcribe one post-wake capture, optionally keep it (test mode), and hand the text to Hollie."""
     try:
         text = hollie.stt.transcribe(pcm[:256000])
@@ -203,7 +263,7 @@ def dispatch_capture(hollie, pcm, hearing):
             hearing.record(pcm[:256000], text, route(text).kind)
         except OSError as exc:
             log.warning('hearing log failed error=%s', type(exc).__name__)
-    hollie.on_utterance(text)
+    hollie.on_utterance(text, heard_at)
 
 
 def build(settings):
@@ -234,7 +294,17 @@ def build(settings):
             log.info('voice engine=kokoro voice=%s warm_s=%.2f', settings.voice, time.monotonic()-t0)
         except Exception as exc:  # model or package missing: keep talking with Piper
             log.warning('voice engine=piper reason=%s', type(exc).__name__)
-    return Hollie(settings, stt=audio, tts=tts, brain=Brain(settings), calendar=calendar,
+    fast = None
+    if settings.fast_brain_url:
+        from .fast_brain import FastBrain
+        fast = FastBrain(settings.fast_brain_url, settings.fast_brain_connect_s, settings.fast_brain_total_s)
+
+        def warm():  # the Studio server re-reads a new prompt slowly the first time (measured 2.5–5 s)
+            t0 = time.monotonic()
+            d = fast.decide('Hello')
+            log.info('fast brain warm kind=%s s=%.2f', d.kind, time.monotonic()-t0)
+        _spawn_thread(warm)
+    return Hollie(settings, stt=audio, tts=tts, fast=fast, brain=Brain(settings), calendar=calendar,
                   camera=lambda dest: grab_frame(settings, dest),
                   usage=UsageGate(usage_run, settings.reserve_percent, settings.usage_max_age_s))
 
@@ -255,6 +325,7 @@ def run_forever(settings):
     announced_mic_loss = False
     meter = LevelMeter()
     hearing = HearingLog(settings.hearing_dir, settings.debug_keep) if settings.debug_hearing else None
+    hollie.turn_log = hearing
     vad = load_vad(settings)
     log.info('started wake=%s hearing_log=%s vad=%s', ','.join(settings.wake_names), 'on' if hearing else 'off',
              'silero' if vad else 'loudness')
@@ -282,7 +353,8 @@ def run_forever(settings):
                         _chime(CHIME_END)
                         log.info('capture seconds=%.1f voiced=%s', collector.total/32000, collector.voiced)
                         if collector.voiced:
-                            Thread(target=dispatch_capture, args=(hollie, collector.pcm, hearing), daemon=True).start()
+                            Thread(target=dispatch_capture, args=(hollie, collector.pcm, hearing, time.monotonic()),
+                                   daemon=True).start()
                         else:
                             hollie.cancel_idle()
                         collector = None

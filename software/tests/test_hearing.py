@@ -51,5 +51,13 @@ class HearingLogTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE((self.dir/'heard.jsonl').stat().st_mode), 0o600)
 
 
+    def test_turn_line_fields(self):
+        log = HearingLog(self.dir, keep=2, clock=Tick())
+        log.turn(text='q', route='general', brain='fast', answer='a', answer_s=0.8)
+        line = json.loads((self.dir/'turns.jsonl').read_text().splitlines()[-1])
+        self.assertEqual(set(line), {'at', 'text', 'route', 'brain', 'answer', 'answer_s'})
+        self.assertEqual(stat.S_IMODE((self.dir/'turns.jsonl').stat().st_mode), 0o600)
+
+
 if __name__ == '__main__':
     unittest.main()

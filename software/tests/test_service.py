@@ -6,6 +6,7 @@ import time
 import unittest
 
 from hollie_assistant.brain import BrainReply
+from hollie_assistant.fast_brain import Decision
 from hollie_assistant.calendar import CalendarDay
 from hollie_assistant.calendar_speech import local_day
 from hollie_assistant.devices import CameraError
@@ -60,8 +61,24 @@ class FakeHollie:
     @property
     def stt(self): return self
     def transcribe(self, pcm): return self.text
-    def on_utterance(self, text): self.got.append(text)
+    def on_utterance(self, text, heard_at=None): self.got.append(text)
     def cancel_idle(self): self.idled += 1
+
+
+class FakeFast:
+    def __init__(self, decision=None, opinion='ask_big_brain', on_decide=None):
+        self.decision, self.op, self.on_decide, self.asked = decision, opinion, on_decide, []
+    def decide(self, question):
+        self.asked.append(question)
+        if self.on_decide: self.on_decide()
+        return self.decision
+    def opinion(self, question):
+        return self.op
+
+
+class FakeTurnLog:
+    def __init__(self): self.lines = []
+    def turn(self, **fields): self.lines.append(fields)
 
 
 class DispatchTests(unittest.TestCase):
@@ -74,7 +91,7 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(len(h.got), 2)
 
 
-class ServiceTests(unittest.TestCase):
+class ServiceBase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.s = ServiceSettings(home=Path(self.tmp.name), calendar_id='fam')
@@ -84,14 +101,16 @@ class ServiceTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def make(self, brain=None, usage=None, camera=None, calendar='default', tts=None, settings=None, spawn=None):
+    def make(self, brain=None, usage=None, camera=None, calendar='default', tts=None, settings=None, spawn=None, **kw):
         def good_camera(dest): dest.write_bytes(b'jpg'); return dest
         h = Hollie(settings or self.s, stt=None, tts=tts or FakeTTS(), brain=brain or FakeBrain(),
                    calendar=FakeCalendar() if calendar == 'default' else calendar,
                    camera=camera or good_camera, usage=usage or FakeUsage(), clock=self.clock,
-                   spawn=spawn or (lambda fn: fn()))
+                   spawn=spawn or (lambda fn: fn()), **kw)
         return h
 
+
+class ServiceTests(ServiceBase):
     def test_general_uses_brain_and_follow_up(self):
         brain = FakeBrain([BrainReply(True, 'Canberra.', 'c1', ''), BrainReply(True, 'Yes.', 'c1', ''),
                            BrainReply(True, 'Ok.', 'c2', '')])
@@ -275,3 +294,66 @@ class RunForeverStartTests(unittest.TestCase):
             finally:
                 svc.MicStream, svc.build, svc.signal.signal = saved
                 for h in list(svc.log.handlers): svc.log.removeHandler(h); h.close()
+
+
+class FastBrainServiceTests(ServiceBase):
+    def test_fast_answer_skips_agy(self):
+        brain = FakeBrain()
+        h = self.make(brain, fast=FakeFast(Decision('answer', 'Canberra.')))
+        self.assertEqual(h.answer("what's the capital of australia", Event()), 'Canberra.')
+        self.assertEqual(brain.calls, [])
+        self.assertEqual(h.last_brain, 'fast')
+
+    def test_handoff_speaks_bridge_then_agy(self):
+        brain, tts = FakeBrain(), FakeTTS()
+        h = self.make(brain, tts=tts, fast=FakeFast(Decision('handoff', '', 'ask_big_brain')))
+        self.assertEqual(h.answer("what's the weather tomorrow", Event()), 'Fine.')
+        self.assertEqual(tts.spoken, ["Let me think about that."])
+        self.assertEqual(len(brain.calls), 1)
+        self.assertEqual(h.last_brain, 'agy')
+
+    def test_chinese_bridge(self):
+        tts = FakeTTS()
+        h = self.make(tts=tts, fast=FakeFast(Decision('handoff')))
+        h.answer('中国的首都是哪里', Event())
+        self.assertEqual(tts.spoken[0], '我想一下。')
+
+    def test_unavailable_falls_back_without_bridge(self):
+        brain, tts = FakeBrain(), FakeTTS()
+        h = self.make(brain, tts=tts, fast=FakeFast(Decision('unavailable')))
+        self.assertEqual(h.answer('tell me a joke', Event()), 'Fine.')
+        self.assertEqual(tts.spoken, [])
+        self.assertEqual(len(brain.calls), 1)
+
+    def test_fast_answer_is_speakable(self):
+        long_md = '# Title\n' + '**Bold** words here. ' * 45
+        h = self.make(fast=FakeFast(Decision('answer', long_md)))
+        out = h.answer('tell me about it', Event())
+        self.assertLessEqual(len(out), 400)
+        self.assertNotIn('*', out)
+        self.assertNotIn('#', out)
+
+    def test_cancel_during_fast_brain(self):
+        cancel, brain, tts = Event(), FakeBrain(), FakeTTS()
+        h = self.make(brain, tts=tts, fast=FakeFast(Decision('handoff'), on_decide=cancel.set))
+        self.assertEqual(h.answer('tell me a joke', cancel), '')
+        self.assertEqual(brain.calls, [])
+        self.assertEqual(tts.spoken, [])
+
+    def test_calendar_route_records_shadow_opinion(self):
+        cal, log = FakeCalendar(), FakeTurnLog()
+        h = self.make(calendar=cal, fast=FakeFast(opinion='get_calendar'), turn_log=log)
+        h.answer("what's on the calendar today", Event())
+        self.assertEqual(len(cal.calls), 1)
+        self.assertIn({'text': "what's on the calendar today", 'route': 'calendar', 'shadow': 'get_calendar'},
+                      [{k: l[k] for k in ('text', 'route', 'shadow')} for l in log.lines if 'shadow' in l])
+
+    def test_turn_writes_one_line_with_timings(self):
+        log = FakeTurnLog()
+        h = self.make(fast=FakeFast(Decision('answer', 'Canberra.')), turn_log=log)
+        self.clock.t = 10.0
+        h._turn("what's the capital of australia", Event(), heard_at=9.0)
+        line = log.lines[-1]
+        self.assertEqual((line['route'], line['brain'], line['answer']), ('general', 'fast', 'Canberra.'))
+        self.assertEqual(line['answer_s'], 1.0)
+        self.assertIsNone(line['bridge_s'])

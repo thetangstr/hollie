@@ -30,3 +30,11 @@ class HearingLog:
         for old in sorted(self.dir.glob('*.wav'), key=lambda p: int(p.stem))[:-self.keep]:
             old.unlink(missing_ok=True)
         return path
+
+    def turn(self, **fields):
+        """Test mode: one line per turn (or shadow opinion) in turns.jsonl, on this machine only."""
+        self.dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        line = {'at': datetime.fromtimestamp(self.clock(), timezone.utc).isoformat(timespec='seconds'), **fields}
+        fd = os.open(self.dir/'turns.jsonl', os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        with os.fdopen(fd, 'a') as f:
+            f.write(json.dumps(line, ensure_ascii=False)+'\n')
