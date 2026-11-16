@@ -3,3 +3,4 @@ onnxruntime
 kokoro-onnx
 soundfile
 sounddevice
+cryptography

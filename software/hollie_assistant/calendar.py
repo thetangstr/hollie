@@ -68,6 +68,54 @@ class TokenSource:
             raise CalendarError('calendar_authorization_expired') from None
 
 
+def rs256_sign(private_key_pem, data):
+    """RS256 (RSASSA-PKCS1-v1_5 with SHA-256), as Google's service-account JWTs require."""
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import padding
+    key = serialization.load_pem_private_key(private_key_pem.encode(), password=None)
+    return key.sign(data, padding.PKCS1v15(), hashes.SHA256())
+
+
+def _b64url(raw):
+    import base64
+    return base64.urlsafe_b64encode(raw).rstrip(b'=').decode()
+
+
+def _post_form(url, body):
+    req = Request(url, data=body, headers={'Content-Type': 'application/x-www-form-urlencoded'})
+    with urlopen(req, timeout=8) as response:
+        return json.load(response)
+
+
+class ServiceAccountTokenSource:
+    """Hollie's robot account: reads only calendars shared with it, read-only scopes, never needs re-consent."""
+    def __init__(self, path, post=_post_form, clock=clock.time, signer=rs256_sign):
+        self.path, self.post, self.clock, self.signer = Path(path), post, clock, signer
+        self.token, self.expires_at = None, 0
+
+    def access_token(self):
+        if self.token and self.expires_at > self.clock() + 60:
+            return self.token
+        try:
+            if self.path.is_symlink() or self.path.stat().st_mode & 0o077:
+                raise CalendarError('insecure_credentials')
+            key = json.loads(self.path.read_text())
+            now = int(self.clock())
+            claims = {'iss': key['client_email'], 'scope': ' '.join(sorted(SCOPES)), 'aud': key['token_uri'],
+                      'iat': now, 'exp': now + 3600}
+            unsigned = (_b64url(json.dumps({'alg': 'RS256', 'typ': 'JWT'}).encode()) + '.' +
+                        _b64url(json.dumps(claims).encode()))
+            assertion = unsigned + '.' + _b64url(self.signer(key['private_key'], unsigned.encode()))
+            fresh = self.post(key['token_uri'], urlencode({
+                'grant_type': 'urn:ietf:params:oauth:grant-type:jwt-bearer', 'assertion': assertion}).encode())
+            self.token, self.expires_at = fresh['access_token'], now + int(fresh['expires_in'])
+            return self.token
+        except CalendarError:
+            raise
+        except Exception:  # missing file, bad key, network, Google refused: never treated as an empty calendar
+            raise CalendarError('calendar_authorization_expired') from None
+
+
 class GoogleCalendarHTTP:
     def __init__(self,tokens):self.tokens=tokens
 

@@ -357,7 +357,7 @@ def dispatch_capture(hollie, pcm, hearing, heard_at=None, early_only=False, busy
 
 def build(settings):
     from .audio import AudioClient
-    from .calendar import CalendarService, GoogleCalendarHTTP, TokenSource
+    from .calendar import CalendarService, GoogleCalendarHTTP, ServiceAccountTokenSource, TokenSource
     from .usage import UsageGate
 
     def usage_run():
@@ -367,7 +367,9 @@ def build(settings):
 
     calendar = None
     if settings.calendar_id:
-        calendar = CalendarService(GoogleCalendarHTTP(TokenSource(settings.calendar_token_file)),
+        tokens = (ServiceAccountTokenSource(settings.calendar_service_account_file)
+                  if settings.calendar_service_account_file.exists() else TokenSource(settings.calendar_token_file))
+        calendar = CalendarService(GoogleCalendarHTTP(tokens),
                                    settings.calendar_id, settings.calendar_name)
     audio = AudioClient(settings)
     tts = audio

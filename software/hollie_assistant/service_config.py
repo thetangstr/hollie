@@ -48,6 +48,8 @@ class ServiceSettings:
     @property
     def hearing_dir(self): return self.state_dir/'heard'
     @property
+    def calendar_service_account_file(self): return self.home/'secrets/calendar-service-account.json'
+    @property
     def calendar_token_file(self): return self.home/'secrets/calendar-token.json'
 
     def validate(self):
