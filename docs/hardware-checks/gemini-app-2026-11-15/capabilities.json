@@ -1,0 +1,58 @@
+{
+  "app_version": "1.144.4.1467",
+  "host": "shisans-mac-mini.local",
+  "pilot_policy": "owner explicitly starts and attends sessions",
+  "features": {
+    "app_install_and_visible_launch": {
+      "status": "supported",
+      "evidence": "Official installed app welcome window and Google account chooser observed via Screen Sharing"
+    },
+    "google_ai_pro_entitlement": {
+      "status": "supported",
+      "evidence": "Owner completed sign-in; Pro badge visible in native app."
+    },
+    "voice_input": {
+      "status": "untested"
+    },
+    "audible_reply": {
+      "status": "owner-reported speaker ready; Gemini end-to-end playback unverified",
+      "evidence": "Owner added a working speaker and directed no further speaker tests."
+    },
+    "image_attachment": {
+      "status": "supported",
+      "evidence": "Native Camera captured two fresh C925e scenes; model described changed scene correctly."
+    },
+    "native_live_usb_camera": {
+      "status": "untested"
+    },
+    "shared_calendar": {
+      "status": "connected; selection and events unverified",
+      "evidence": "Existing Workspace connector includes Calendar; Gemini returned calendar names including Family. No events requested or changed."
+    },
+    "custom_wake_phrase": {
+      "status": "foreground prototype under live test",
+      "evidence": "Local-ASR phrase gate forwards one post-wake request to active CUA controller. Cannot wake a closed/inactive agent session."
+    },
+    "typed_conversation": {
+      "status": "supported",
+      "evidence": "Setup arithmetic query returned 5 through native app."
+    },
+    "native_camera_snapshot": {
+      "status": "supported",
+      "device": "Logitech Webcam C925e",
+      "evidence": "Device name visible in macOS video controls; second new image correctly identified held red Zero Sugar Cola can.",
+      "second_reply_visible_within_seconds": 5.671,
+      "timing_method": "send-click timestamp to first screenshot showing answer; manual observation upper bound"
+    }
+  },
+  "device_inventory": {
+    "method": "ffmpeg AVFoundation list_devices; no recording",
+    "c925e_video_index_observed": 0,
+    "c925e_audio_index_observed": 0,
+    "warning": "Indices changed since prior camera test; rediscover by device identity each time. Video index does not define audio index.",
+    "coreaudio_default_input": "Logitech Webcam C925e",
+    "coreaudio_default_output": "Mac mini Speakers",
+    "default_device_check": "system_profiler SPAudioDataType; no capture/playback performed"
+  },
+  "checked_at": "2026-11-16T03:41:45.783164+00:00"
+}

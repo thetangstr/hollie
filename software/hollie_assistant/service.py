@@ -1,0 +1,516 @@
+"""Hollie's always-on voice loop: wake → capture → route → answer → speak.
+
+Runs as a LaunchAgent in the M1's logged-in session. Logs route names and error
+codes only; no audio, transcripts or frames are kept.
+"""
+import argparse
+from datetime import datetime, timezone
+import json
+import logging
+import re
+import signal
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+import subprocess
+import sys
+from threading import Event, Lock, Thread
+from zoneinfo import ZoneInfo
+import time
+
+from .brain import Brain, agy_settings, speakable
+from .calendar import CalendarDay
+from .calendar_speech import calendar_lines, local_day, say_day, spoken_time
+from .config import private_write
+from .hearing import HearingLog
+from .devices import CameraError, LevelMeter, MicError, MicStream, grab_frame
+from .router import Route, contains_stop, route
+from .timer import Timer
+from .vad import load_vad
+from .service_config import ServiceSettings
+
+PHRASES = {
+    'didnt_catch': "Sorry, I didn't catch that.",
+    'brain_down': "I can't reach my brain right now.",
+    'quota': "I've used up my thinking allowance. It resets later.",
+    'reserve': "I'm saving the rest of today's allowance. Ask me again later.",
+    'auth': "I need to be signed in again.",
+    'camera': "My camera isn't working right now.",
+    'calendar_unset': "The family calendar isn't set up yet.",
+    'status_ok': "I'm here and listening.",
+    'mic_lost': "My microphone is disconnected.",
+    'bridge_en': "Let me check that with {name}.",
+    'bridge_zh': "我问一下{name}。",
+}
+BRAIN_ERRORS = {'quota': 'quota', 'auth': 'auth'}
+WAKE_REFRACTORY_S = 2.0
+CALENDAR_DAYS = 14
+ECHO_TAIL_S = 1.5  # ignore wake words this long after Hollie stops talking (her own voice/echo)
+CHIME_START = '/System/Library/Sounds/Tink.aiff'
+CHIME_END = '/System/Library/Sounds/Pop.aiff'
+log = logging.getLogger('hollie')
+
+
+def _on_day(event, day, tz):
+    """Does this event (all-day or timed) touch the given local day?"""
+    if event.get('all_day'):
+        return event['start'][:10] <= day.isoformat() < event['end'][:10]
+    start = datetime.fromisoformat(event['start'].replace('Z', '+00:00')).astimezone(ZoneInfo(tz)).date()
+    end = datetime.fromisoformat(event['end'].replace('Z', '+00:00')).astimezone(ZoneInfo(tz)).date()
+    return start <= day <= end
+
+
+def _spawn_thread(fn):
+    Thread(target=fn, daemon=True).start()
+
+
+class Hollie:
+    def __init__(self, settings, stt, tts, brain, calendar, camera, usage, clock=time.monotonic, spawn=_spawn_thread,
+                 fast=None, turn_log=None):
+        self.settings, self.stt, self.tts, self.brain = settings, stt, tts, brain
+        self.calendar, self.camera, self.usage, self.clock, self.spawn = calendar, camera, usage, clock, spawn
+        self.state, self.last_route, self.last_error = 'idle', '', ''
+        self.conversation, self.last_answer_at = None, None
+        self.current_cancel = None
+        self.spoke_until = float('-inf')
+        self.fast, self.turn_log = fast, turn_log
+        self.last_brain, self.bridge_at = '', None
+        self.timer = Timer(path=settings.state_dir/'timer.json')
+        self.busy = False
+        self.lock = Lock()
+
+    # --- one request -------------------------------------------------------
+    def _shadow(self, text, kind):
+        """Record the fast brain's opinion on a keyword-routed turn, for labelling. Never acted on."""
+        if self.fast is None or self.turn_log is None:
+            return
+        def run():
+            try:
+                self.turn_log.turn(text=text, route=kind, shadow=self.fast.opinion(text))
+            except Exception as exc:
+                log.warning('shadow failed error=%s', type(exc).__name__)
+        self.spawn(run)
+
+    def _bridge(self, text, cancel):
+        """Speak a short line while agy works, so the house hears something within a few seconds."""
+        key = 'bridge_zh' if re.search(r'[\u4e00-\u9fff]', text) else 'bridge_en'
+        line = PHRASES[key].format(name=self.settings.big_brain_name)
+        def run():
+            try:
+                self.tts.speak(line, cancel)
+            finally:
+                self.spoke_until = self.clock()
+        self.bridge_at = self.clock()
+        t = Thread(target=run, daemon=True)
+        t.start()
+        return t
+
+    def answer(self, text, cancel):
+        r = route(text)
+        self.last_route, self.last_error, self.last_brain, self.bridge_at = r.kind, '', 'local', None
+        if r.kind == 'empty':
+            return PHRASES['didnt_catch']
+        if r.kind == 'stop':
+            return ''
+        if r.kind == 'status':
+            return PHRASES['status_ok']
+        if r.kind == 'timer':
+            return self.timer.handle(text)
+        if r.kind in ('calendar', 'vision'):
+            self._shadow(text, r.kind)
+        if r.kind == 'calendar':
+            if not self.settings.calendar_id or self.calendar is None:
+                return PHRASES['calendar_unset']
+            return self._calendar(text, r, cancel)
+        bridge = None
+        if r.kind == 'general' and self.fast is not None:
+            decision = self.fast.decide(r.question)
+            if cancel.is_set():
+                return ''
+            if decision.kind == 'answer':
+                self.last_brain = 'fast'
+                return speakable(decision.text)
+            if decision.tool == 'get_calendar' and self.settings.calendar_id and self.calendar is not None:
+                self.last_route = 'calendar'  # the fast brain recognised a calendar question the keywords missed
+                return self._calendar(text, Route('calendar', 1 if 'tomorrow' in text.lower() else 0, text), cancel)
+            if decision.kind in ('handoff', 'slow'):
+                bridge = self._bridge(text, cancel)
+        try:
+            return self._ask_agy(r, cancel)
+        finally:
+            if bridge is not None:
+                bridge.join()
+
+    def _calendar(self, text, r, cancel):
+        """Read 14 days of the Family calendar (read-only), then let the big brain answer the question from them.
+        If the brain can't (reserve, outage), fall back to reading out today or tomorrow locally."""
+        tz = self.settings.timezone
+        today = local_day(0, tz)
+        events = self.calendar.list_range(self.settings.calendar_id, today, CALENDAR_DAYS, tz)
+        if not events.ok:
+            self.last_error = events.error
+            return say_day(events, 'today')
+        target = local_day(r.day_offset, tz)
+        local = say_day(CalendarDay(True, events.calendar_id, events.calendar_name, target.isoformat(), tz,
+                                    events.fetched_at, [e for e in events.events if _on_day(e, target, tz)], ''),
+                        'tomorrow' if r.day_offset else 'today')
+        if not self.usage.allows():
+            return local
+        lines = calendar_lines(events.events, tz)
+        now = spoken_time(datetime.now(timezone.utc).isoformat(), tz)
+        question = (f"The family calendar for the next {CALENDAR_DAYS} days (today is {today:%A %Y-%m-%d} and it is now "
+                    f"{now}; times are local):\n" + ('\n'.join(lines) or 'No events.') +
+                    "\nAnswer only from these events; if the answer isn't there, say it isn't on the family calendar. "
+                    "Do not search the web for this. "
+                    f"Question: {text}")
+        bridge = self._bridge(text, cancel)
+        try:
+            reply = self._ask_agy(Route('general', question=question), cancel)
+        finally:
+            bridge.join()
+        if cancel.is_set():
+            return ''
+        if self.last_error:
+            return local
+        return reply
+
+    def _ask_agy(self, r, cancel):
+        self.last_brain = 'agy'
+        if not self.usage.allows():
+            self.last_error = 'reserve'
+            return PHRASES['reserve']
+        follow_up = (self.last_answer_at is not None
+                     and self.clock() - self.last_answer_at <= self.settings.follow_up_s)
+        frame = None
+        try:
+            if r.kind == 'vision':
+                frame = self.settings.work_dir/f'frame-{time.time_ns()}.jpg'
+                try:
+                    self.camera(frame)
+                except CameraError as exc:
+                    self.last_error = str(exc)
+                    return PHRASES['camera']
+            reply = self.brain.ask(r.question, frame, self.conversation if follow_up else None, cancel)
+        finally:
+            if frame is not None:
+                frame.unlink(missing_ok=True)
+        self.usage.mark_stale()
+        if cancel.is_set():
+            return ''
+        if not reply.ok:
+            self.last_error = reply.error
+            return '' if reply.error == 'cancelled' else PHRASES[BRAIN_ERRORS.get(reply.error, 'brain_down')]
+        self.conversation = reply.conversation_id or self.conversation
+        self.last_answer_at = self.clock()
+        return speakable(reply.text)
+
+    # --- turn coordination ---------------------------------------------------
+    def set_state(self, state):
+        self.state = state
+        try:
+            self.write_status()
+        except OSError:
+            pass
+
+    def hears_wake(self, now):
+        """False while Hollie is talking and for ECHO_TAIL_S after: the mic hears her own voice."""
+        return self.state != 'speaking' and now >= self.spoke_until + ECHO_TAIL_S
+
+    def on_detection(self):
+        """Wake word heard. Returns True if the following speech should be captured."""
+        if not self.hears_wake(self.clock()):
+            return False
+        if not self.busy:
+            self.set_state('listening')
+        return True
+
+    def on_utterance(self, text, heard_at=None, transcribed_at=None, busy_at_wake=False):
+        with self.lock:
+            if self.busy or busy_at_wake:  # heard while she was working: only a stop counts
+                if contains_stop(text) and self.current_cancel:
+                    self.current_cancel.set()
+                return
+            self.busy = True
+            self.current_cancel = Event()
+        cancel = self.current_cancel
+        self.spawn(lambda: self._turn(text, cancel, heard_at, transcribed_at))
+
+    def _turn(self, text, cancel, heard_at=None, transcribed_at=None):
+        try:
+            self.set_state('thinking')
+            started = heard_at if heard_at is not None else self.clock()
+            asked = transcribed_at if transcribed_at is not None else started
+            reply = self.answer(text, cancel)
+            ready = self.clock()
+            answer_s = round(ready-started, 2)
+            bridge_s = None if self.bridge_at is None else round(self.bridge_at-started, 2)
+            log.info('turn route=%s brain=%s error=%s answer_s=%.2f', self.last_route, self.last_brain or '-',
+                     self.last_error or '-', answer_s)
+            voice_s = None
+            if reply and not cancel.is_set():
+                self.set_state('speaking')
+                try:
+                    self.tts.speak(reply, cancel)
+                finally:
+                    self.spoke_until = self.clock()
+                voice_s = getattr(self.tts, 'last_first_audio_s', None)
+            first_sound_s = bridge_s if bridge_s is not None else (
+                None if voice_s is None else round(answer_s+voice_s, 2))
+            timing = {'stt_s': round(asked-started, 2), 'brain_s': round(ready-asked, 2), 'voice_s': voice_s,
+                      'first_sound_s': first_sound_s}
+            log.info('timing %s', ' '.join(f'{k}={v}' for k, v in timing.items()))
+            if self.turn_log is not None:
+                try:
+                    self.turn_log.turn(text=text, route=self.last_route, brain=self.last_brain, answer=reply,
+                                       error=self.last_error, answer_s=answer_s, bridge_s=bridge_s, **timing)
+                except OSError as exc:
+                    log.warning('turn log failed error=%s', type(exc).__name__)
+        except Exception as exc:  # keep the loop alive; report the class only
+            self.last_error = type(exc).__name__
+            log.warning('turn failed error=%s', self.last_error)
+        finally:
+            with self.lock:
+                self.busy = False
+            self.set_state('idle')
+
+    def check_timers(self):
+        """Called on its own clock. A due timer is announced as a normal turn: it waits for Hollie to be idle,
+        blocks other turns while it speaks, and "stop" can cut it short."""
+        with self.lock:
+            if self.busy or self.state != 'idle':
+                return
+            message = self.timer.due_message()
+            if not message:
+                return
+            self.busy, self.current_cancel = True, Event()
+        cancel = self.current_cancel
+        log.info('timer done')
+
+        def run():
+            try:
+                self.set_state('speaking')
+                _chime(CHIME_START)
+                self.tts.speak(message, cancel)
+            except Exception as exc:
+                log.warning('timer announcement failed error=%s', type(exc).__name__)
+            finally:
+                self.spoke_until = self.clock()
+                with self.lock:
+                    self.busy = False
+                self.set_state('idle')
+        self.spawn(run)
+
+    def check_stop_request(self):
+        path = self.settings.stop_request
+        if path.exists():
+            path.unlink(missing_ok=True)
+            if self.current_cancel:
+                self.current_cancel.set()
+
+    def check_listen_request(self):
+        """Test hook: `hollie listen` starts a capture as if the wake word had been heard."""
+        path = self.settings.listen_request
+        if not path.exists():
+            return False
+        path.unlink(missing_ok=True)
+        return True
+
+    def cancel_idle(self):
+        """No speech after the wake word: return to idle without saying anything."""
+        if not self.busy:
+            self.set_state('idle')
+
+    # --- status ------------------------------------------------------------
+    def status(self):
+        return {'state': self.state, 'updated_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+                'last_route': self.last_route, 'last_error': self.last_error,
+                'usage_min_percent': self.usage.gemini_min()}
+
+    def write_status(self):
+        private_write(self.settings.status_file, json.dumps(self.status()))
+
+
+def _chime(path):
+    try:
+        subprocess.Popen(['/usr/bin/afplay', path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
+def dispatch_capture(hollie, pcm, hearing, heard_at=None, early_only=False, busy_at_wake=False):
+    """Transcribe one post-wake capture, optionally keep it (test mode), and hand the text to Hollie."""
+    try:
+        text = hollie.stt.transcribe(pcm[:256000])
+    except Exception as exc:
+        log.warning('transcribe failed error=%s', type(exc).__name__)
+        hollie.cancel_idle()
+        return
+    if hearing is not None:
+        try:
+            hearing.record(pcm[:256000], text, route(text).kind)
+        except OSError as exc:
+            log.warning('hearing log failed error=%s', type(exc).__name__)
+    if early_only and route(text).kind == 'empty':
+        hollie.cancel_idle()  # only the chime was heard: stay quiet
+        return
+    hollie.on_utterance(text, heard_at, time.monotonic(), busy_at_wake=busy_at_wake)
+
+
+def build(settings):
+    from .audio import AudioClient
+    from .calendar import CalendarService, GoogleCalendarHTTP, TokenSource
+    from .usage import UsageGate
+
+    def usage_run():
+        return subprocess.run([str(settings.agy), '--settings', json.dumps(agy_settings(settings.work_dir)),
+                               '-p', '/usage', '--print-timeout', '60s'], capture_output=True, text=True,
+                              timeout=70, cwd=settings.work_dir).stdout
+
+    calendar = None
+    if settings.calendar_id:
+        calendar = CalendarService(GoogleCalendarHTTP(TokenSource(settings.calendar_token_file)),
+                                   settings.calendar_id, settings.calendar_name)
+    audio = AudioClient(settings)
+    tts = audio
+    if settings.tts_engine == 'kokoro':
+        from .tts import FallbackTTS, KokoroVoice, play_samples
+        try:
+            try:  # one always-open output: no clipped first words, no start-up per sentence
+                from .audio_out import ContinuousPlayer
+                play, lead_s = ContinuousPlayer(24000).play, 0.0
+                log.info('audio output=continuous')
+            except Exception as exc:
+                log.warning('audio output=afplay reason=%s', type(exc).__name__)
+                play, lead_s = (lambda samples, rate, cancel: play_samples(samples, rate, cancel, settings.state_dir)), 0.25
+            voice = KokoroVoice(settings.home/'models/kokoro-v1.0.int8.onnx', settings.home/'models/voices-v1.0.bin',
+                                settings.voice, settings.voice_speed, play=play, lead_s=lead_s)
+            t0 = time.monotonic()
+            voice.warm()
+            voice.prepare([PHRASES['bridge_en'].format(name=settings.big_brain_name)])  # Chinese voice comes with the bilingual work
+            tts = FallbackTTS(voice, audio)
+            log.info('voice engine=kokoro voice=%s warm_s=%.2f', settings.voice, time.monotonic()-t0)
+        except Exception as exc:  # model or package missing: keep talking with Piper
+            log.warning('voice engine=piper reason=%s', type(exc).__name__)
+    fast = None
+    if settings.fast_brain_url:
+        from .fast_brain import FastBrain
+        fast = FastBrain(settings.fast_brain_url, settings.fast_brain_connect_s, settings.fast_brain_total_s,
+                         token=settings.fast_brain_token)
+
+        def warm():  # the Studio server re-reads a new prompt slowly the first time (measured 2.5–5 s)
+            t0 = time.monotonic()
+            d = FastBrain(settings.fast_brain_url, settings.fast_brain_connect_s, 15.0,
+                          token=settings.fast_brain_token).decide('Hello')
+            log.info('fast brain warm kind=%s s=%.2f', d.kind, time.monotonic()-t0)
+        _spawn_thread(warm)
+    return Hollie(settings, stt=audio, tts=tts, fast=fast, brain=Brain(settings), calendar=calendar,
+                  camera=lambda dest: grab_frame(settings, dest),
+                  usage=UsageGate(usage_run, settings.reserve_percent, settings.usage_max_age_s))
+
+
+def run_forever(settings):
+    from .listen import CHIME_IGNORE_S, VAD_SILENCE_S, UtteranceCollector, WakeClient
+    for d in (settings.state_dir, settings.work_dir):
+        d.mkdir(parents=True, exist_ok=True, mode=0o700)
+    handler = RotatingFileHandler(settings.state_dir/'hollie.log', maxBytes=1_000_000, backupCount=3)
+    handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(message)s'))
+    log.addHandler(handler)
+    log.setLevel(logging.INFO)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # run finally-blocks so ffmpeg is reaped
+    hollie = build(settings)
+    hollie.set_state('idle')
+    wake = WakeClient(settings.wake_names)
+    mic = MicStream(settings)
+    announced_mic_loss = False
+    meter = LevelMeter()
+    hearing = HearingLog(settings.hearing_dir, settings.debug_keep) if settings.debug_hearing else None
+    hollie.turn_log = hearing
+
+    def tick():  # timers run on their own clock, not on microphone audio
+        while True:
+            try:
+                hollie.check_timers()
+            except Exception as exc:
+                log.warning('timer check failed error=%s', type(exc).__name__)
+            time.sleep(0.5)
+    Thread(target=tick, daemon=True).start()
+    vad = load_vad(settings)
+    log.info('started wake=%s hearing_log=%s vad=%s', ','.join(settings.wake_names), 'on' if hearing else 'off',
+             'silero' if vad else 'loudness')
+
+    def new_collector():
+        if vad is None:
+            return UtteranceCollector(ignore_s=CHIME_IGNORE_S)
+        vad.reset()
+        return UtteranceCollector(is_speech=vad.is_speech, silence_s=VAD_SILENCE_S, ignore_s=CHIME_IGNORE_S)
+
+    while True:
+        collector, last_detection, busy_at_wake = None, float('-inf'), False
+        try:
+            for chunk in mic.chunks():
+                if announced_mic_loss:
+                    announced_mic_loss = False
+                    log.info('microphone back')
+                    hollie.set_state('idle')
+                hollie.check_stop_request()
+                level = meter.feed(chunk)
+                if level is not None:
+                    log.info('mic peak_rms=%d', level)
+                if collector is not None:
+                    if collector.feed(chunk):
+                        _chime(CHIME_END)
+                        log.info('capture seconds=%.1f voiced=%s', collector.total/32000, collector.voiced)
+                        if collector.voiced:
+                            Thread(target=dispatch_capture, args=(hollie, collector.pcm, hearing, time.monotonic(),
+                                                                  collector.early_only, busy_at_wake), daemon=True).start()
+                        else:
+                            hollie.cancel_idle()
+                        collector = None
+                    continue
+                name = wake.feed(chunk)
+                if hollie.check_listen_request():
+                    name = 'listen-request'
+                if name and time.monotonic() - last_detection >= WAKE_REFRACTORY_S:
+                    last_detection = time.monotonic()
+                    log.info('wake name=%s state=%s', name, hollie.state)
+                    if hollie.on_detection():
+                        busy_at_wake = hollie.busy  # a capture that starts mid-turn may only stop it
+                        _chime(CHIME_START)
+                        collector = new_collector()
+                    else:
+                        log.info('wake ignored')
+        except MicError:
+            log.warning('microphone unavailable')
+            hollie.set_state('error')
+            if not announced_mic_loss:
+                announced_mic_loss = True
+                try:
+                    hollie.tts.speak(PHRASES['mic_lost'], Event())
+                except Exception:
+                    pass
+            time.sleep(10)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog='hollie')
+    parser.add_argument('command', choices=['run', 'stop', 'status', 'listen'])
+    parser.add_argument('--config', default=str(Path.home()/'hollie-assistant/config.json'))
+    args = parser.parse_args(argv)
+    path = Path(args.config)
+    settings = ServiceSettings.load(path) if path.exists() else ServiceSettings().validate()
+    if args.command == 'stop':
+        settings.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        settings.stop_request.touch()
+        return 0
+    if args.command == 'listen':
+        settings.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        settings.listen_request.touch()
+        return 0
+    if args.command == 'status':
+        print(settings.status_file.read_text() if settings.status_file.exists() else '{"state": "unknown"}')
+        return 0
+    run_forever(settings)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

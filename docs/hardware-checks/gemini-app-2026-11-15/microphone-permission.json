@@ -1,0 +1,22 @@
+{
+  "checked_at": "2026-11-16T03:50:24.593571+00:00",
+  "failed_path": "SSH ffmpeg captured 96000 bytes of all-zero PCM; no audible transcript",
+  "cause_evidence": "Desktop Terminal launch displayed macOS microphone permission prompt",
+  "action": "Accepted expected Terminal microphone prompt within owner-authorized wake pilot",
+  "desktop_probe": {
+    "exit": 0,
+    "bytes": 160000,
+    "rms": 47.86,
+    "peak": 426,
+    "audio_saved": false
+  },
+  "listener": {
+    "pid": 52118,
+    "seconds": 180,
+    "microphone": "Logitech Webcam C925e",
+    "audio_index": 0,
+    "mode": "local-asr-phrase-gate",
+    "status": "ready observed; spoken wake request pending"
+  },
+  "limits": "Attended active controller required; no background activation or end-to-end pass claimed"
+}

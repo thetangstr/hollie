@@ -1,0 +1,5 @@
+numpy
+onnxruntime
+kokoro-onnx
+soundfile
+sounddevice

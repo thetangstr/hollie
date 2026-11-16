@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.kailor.hollie-fastbrain-proxy</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/homebrew/bin/python3</string><string>-I</string>
+    <string>__P__/fastbrain_proxy.py</string><string>__P__/token</string>
+    <string>--listen</string><string>0.0.0.0:18080</string>
+    <string>--upstream</string><string>http://127.0.0.1:18081</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>StandardOutPath</key><string>/Users/Kailor/Library/Logs/hollie-fastbrain-proxy.log</string>
+  <key>StandardErrorPath</key><string>/Users/Kailor/Library/Logs/hollie-fastbrain-proxy.err</string>
+</dict>
+</plist>

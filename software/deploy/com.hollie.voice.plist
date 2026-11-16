@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.hollie.voice</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/shisan/hollie-assistant/venv/bin/python</string>
+    <string>-m</string><string>hollie_assistant.service</string>
+    <string>run</string>
+    <string>--config</string><string>/Users/shisan/hollie-assistant/config.json</string>
+  </array>
+  <key>WorkingDirectory</key><string>/Users/shisan/hollie-assistant/software</string>
+  <key>EnvironmentVariables</key>
+  <dict><key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin</string></dict>
+  <key>KeepAlive</key><true/>
+  <key>RunAtLoad</key><true/>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>StandardOutPath</key><string>/Users/shisan/hollie-assistant/state/stdout.log</string>
+  <key>StandardErrorPath</key><string>/Users/shisan/hollie-assistant/state/stderr.log</string>
+</dict>
+</plist>
