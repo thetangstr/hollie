@@ -92,6 +92,20 @@ class ChimeTests(unittest.TestCase):
             n += 1
         self.assertEqual(n, 5 + 13 + 20 + 9)
 
+class EarlySpeechTests(unittest.TestCase):
+    def test_speech_only_inside_the_chime_window_is_still_kept(self):
+        # a quick "stop" said over the chime, then silence: capture must count it, not drop it
+        script = iter([True] * 6 + [False] * 100)
+        c = UtteranceCollector(is_speech=lambda chunk: next(script), silence_s=0.7, ignore_s=0.7)
+        while not c.feed(pcm(1280)):
+            pass
+        self.assertTrue(c.voiced)
+        self.assertTrue(c.early_only)
+
+    def test_chime_window_default_covers_tink(self):
+        from hollie_assistant.listen import CHIME_IGNORE_S
+        self.assertGreaterEqual(CHIME_IGNORE_S, 0.7)
+
 MODEL = Path(os.environ.get('SILERO_MODEL', Path.home()/'hollie-assistant/models/silero_vad.onnx'))
 SAMPLE = Path(__file__).parent/'data/question_16k.wav'
 

@@ -43,3 +43,16 @@ def route(text):
     if any(w in t for w in VISION):
         return Route('vision', question=question)
     return Route('general', question=question)
+
+
+STOP_WORDS = {'stop', 'cancel', 'quiet', 'shush', 'enough'}
+LEAD_IN = {'hey', 'okay', 'ok', 'no', 'please', 'hollie', 'holly', 'oh', 'um', 'uh', 'just'}
+
+
+def contains_stop(text):
+    """While Hollie is busy, any short command to stop counts, not only exact phrases."""
+    t = normalize(text)
+    if any(p in t for p in ('be quiet', 'never mind', 'nevermind', "that's enough", 'stop talking')):
+        return True
+    words = [w for w in t.split() if w not in LEAD_IN]
+    return bool(words) and (words[0] in STOP_WORDS or words[-1] in STOP_WORDS)

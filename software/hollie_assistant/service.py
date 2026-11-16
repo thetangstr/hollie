@@ -23,7 +23,7 @@ from .calendar_speech import calendar_lines, local_day, say_day
 from .config import private_write
 from .hearing import HearingLog
 from .devices import CameraError, LevelMeter, MicError, MicStream, grab_frame
-from .router import Route, route
+from .router import Route, contains_stop, route
 from .timer import Timer
 from .vad import load_vad
 from .service_config import ServiceSettings
@@ -221,10 +221,10 @@ class Hollie:
             self.set_state('listening')
         return True
 
-    def on_utterance(self, text, heard_at=None, transcribed_at=None):
+    def on_utterance(self, text, heard_at=None, transcribed_at=None, busy_at_wake=False):
         with self.lock:
-            if self.busy:
-                if route(text).kind == 'stop' and self.current_cancel:
+            if self.busy or busy_at_wake:  # heard while she was working: only a stop counts
+                if contains_stop(text) and self.current_cancel:
                     self.current_cancel.set()
                 return
             self.busy = True
@@ -322,7 +322,7 @@ def _chime(path):
         pass
 
 
-def dispatch_capture(hollie, pcm, hearing, heard_at=None):
+def dispatch_capture(hollie, pcm, hearing, heard_at=None, early_only=False, busy_at_wake=False):
     """Transcribe one post-wake capture, optionally keep it (test mode), and hand the text to Hollie."""
     try:
         text = hollie.stt.transcribe(pcm[:256000])
@@ -335,7 +335,10 @@ def dispatch_capture(hollie, pcm, hearing, heard_at=None):
             hearing.record(pcm[:256000], text, route(text).kind)
         except OSError as exc:
             log.warning('hearing log failed error=%s', type(exc).__name__)
-    hollie.on_utterance(text, heard_at, time.monotonic())
+    if early_only and route(text).kind == 'empty':
+        hollie.cancel_idle()  # only the chime was heard: stay quiet
+        return
+    hollie.on_utterance(text, heard_at, time.monotonic(), busy_at_wake=busy_at_wake)
 
 
 def build(settings):
@@ -416,7 +419,7 @@ def run_forever(settings):
         return UtteranceCollector(is_speech=vad.is_speech, silence_s=VAD_SILENCE_S, ignore_s=CHIME_IGNORE_S)
 
     while True:
-        collector, last_detection = None, float('-inf')
+        collector, last_detection, busy_at_wake = None, float('-inf'), False
         try:
             for chunk in mic.chunks():
                 if announced_mic_loss:
@@ -433,8 +436,8 @@ def run_forever(settings):
                         _chime(CHIME_END)
                         log.info('capture seconds=%.1f voiced=%s', collector.total/32000, collector.voiced)
                         if collector.voiced:
-                            Thread(target=dispatch_capture, args=(hollie, collector.pcm, hearing, time.monotonic()),
-                                   daemon=True).start()
+                            Thread(target=dispatch_capture, args=(hollie, collector.pcm, hearing, time.monotonic(),
+                                                                  collector.early_only, busy_at_wake), daemon=True).start()
                         else:
                             hollie.cancel_idle()
                         collector = None
@@ -446,6 +449,7 @@ def run_forever(settings):
                     last_detection = time.monotonic()
                     log.info('wake name=%s state=%s', name, hollie.state)
                     if hollie.on_detection():
+                        busy_at_wake = hollie.busy  # a capture that starts mid-turn may only stop it
                         _chime(CHIME_START)
                         collector = new_collector()
                     else:

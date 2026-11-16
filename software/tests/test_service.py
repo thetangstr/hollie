@@ -61,7 +61,7 @@ class FakeHollie:
     @property
     def stt(self): return self
     def transcribe(self, pcm): return self.text
-    def on_utterance(self, text, heard_at=None, transcribed_at=None): self.got.append(text)
+    def on_utterance(self, text, heard_at=None, transcribed_at=None, busy_at_wake=False): self.got.append(text)
     def cancel_idle(self): self.idled += 1
 
 
@@ -422,6 +422,27 @@ class FastBrainServiceTests(ServiceBase):
         h = self.make(brain, calendar=Broken())
         self.assertEqual(h.answer("what's on the calendar today", Event()), "I couldn't reach the family calendar just now.")
         self.assertEqual(brain.calls, [])
+
+    def test_stop_said_anywhere_cancels_a_busy_turn(self):
+        h = self.make()
+        h.busy, h.current_cancel = True, Event()
+        h.on_utterance('No, stop!')
+        self.assertTrue(h.current_cancel.is_set())
+
+    def test_capture_that_began_while_busy_never_becomes_a_question(self):
+        brain = FakeBrain()
+        h = self.make(brain)
+        h.on_utterance('the capital of australia is canberra', busy_at_wake=True)
+        self.assertEqual(brain.calls, [])
+        self.assertFalse(h.busy)
+
+    def test_empty_early_only_capture_stays_silent(self):
+        from hollie_assistant.service import dispatch_capture
+        class H(FakeHollie):
+            def __init__(self): super().__init__('')
+        h = H()
+        dispatch_capture(h, b'\x01\x00', None, early_only=True)
+        self.assertEqual((h.got, h.idled), ([], 1))
 
     def test_turn_logs_stage_timings(self):
         log = FakeTurnLog()

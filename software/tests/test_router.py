@@ -33,6 +33,15 @@ class RouterTests(unittest.TestCase):
         self.assertIsInstance(route('stop'), Route)
 
 
+class ContainsStopTests(unittest.TestCase):
+    def test_stop_anywhere(self):
+        from hollie_assistant.router import contains_stop
+        for t in ['Hey, stop.', 'No, stop!', 'Stop. Stop.', 'okay stop', 'please be quiet Hollie',
+                  'let me check that with Gemini stop', 'never mind']:
+            self.assertTrue(contains_stop(t), t)
+        for t in ['tell me a joke', 'what is the bus stop near the school', 'stopwatch']:
+            self.assertFalse(contains_stop(t), t)
+
 class MorePhraseTests(unittest.TestCase):
     def test_more_stop_and_status_phrases(self):
         for t in ['Can you stop talking?', 'Please stop.', 'Stop, please.', 'Be quiet!', 'Quiet please', "That's enough.", 'Shush']:

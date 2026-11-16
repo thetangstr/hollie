@@ -8,7 +8,7 @@ from .devices import rms
 
 FORMAT = {'rate': 16000, 'width': 2, 'channels': 1}
 BYTES_PER_SECOND = 32000
-CHIME_IGNORE_S = 0.5  # length of the start chime as heard by the mic
+CHIME_IGNORE_S = 0.7  # start chime (Tink.aiff 0.56 s) plus afplay start-up, as heard by the mic
 VAD_SILENCE_S = 0.7  # Silero is reliable enough to end sooner than the loudness threshold (1.0 s)
 
 
@@ -63,6 +63,7 @@ class UtteranceCollector:
         self.no_speech_bytes = int(no_speech_s * BYTES_PER_SECOND)
         self.ignore_bytes = int(ignore_s * BYTES_PER_SECOND)  # Hollie's own start chime is not speech
         self.parts, self.total, self.quiet, self.voiced = [], 0, 0, False
+        self.early = self.early_only = False  # speech heard only under the chime (a quick "stop")
 
     @property
     def pcm(self):
@@ -74,11 +75,14 @@ class UtteranceCollector:
         self.total += len(chunk)
         speech = self.is_speech(chunk)  # always run it, so the VAD keeps its state
         if in_chime:
-            pass
+            self.early = self.early or speech
         elif speech:
             self.voiced, self.quiet = True, 0
         elif self.voiced:
             self.quiet += len(chunk)
-        return (self.total >= self.max_bytes
+        done = (self.total >= self.max_bytes
                 or (self.voiced and self.quiet >= self.silence_bytes)
                 or (not self.voiced and self.total >= self.no_speech_bytes))
+        if done and not self.voiced and self.early:
+            self.voiced = self.early_only = True  # keep it: it may be "stop" said over the chime
+        return done
