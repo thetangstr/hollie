@@ -56,6 +56,17 @@ class PlayerTests(unittest.TestCase):
         self.assertTrue(done.wait(1))
 
 
+class DeadStreamTests(unittest.TestCase):
+    def test_play_gives_up_when_the_stream_stops_calling_back(self):
+        streams = []
+        p = ContinuousPlayer(rate=24000, open_stream=lambda cb, rate: streams.append(FakeStream(cb, rate)) or streams[-1],
+                             keepalive_db=None, margin_s=0.2)
+        t0 = time.monotonic()
+        with self.assertRaises(RuntimeError):
+            p.play(np.ones(2400, dtype=np.float32), 24000, Event())   # 0.1 s of audio, never pumped
+        self.assertLess(time.monotonic() - t0, 1.0)
+        self.assertTrue(np.all(streams[0].pump(480) == 0.0))         # the stuck audio was dropped
+
 class KeepAliveTests(unittest.TestCase):
     def test_idle_output_is_faint_noise_not_silence(self):
         streams = []

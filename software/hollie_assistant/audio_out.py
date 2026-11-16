@@ -16,8 +16,8 @@ def _open_sounddevice(callback, rate):
 
 
 class ContinuousPlayer:
-    def __init__(self, rate=24000, open_stream=None, keepalive_db=-50):
-        self.rate = rate
+    def __init__(self, rate=24000, open_stream=None, keepalive_db=-50, margin_s=2.0):
+        self.rate, self.margin_s = rate, margin_s
         # Faint noise instead of digital silence: the owner's speaker powers down on pure silence and loses
         # the first 1-2 s of the next sound (confirmed by ear on 2026-11-16). None = true silence.
         self.keepalive_db = keepalive_db
@@ -66,7 +66,14 @@ class ContinuousPlayer:
         with self.lock:
             self.idle.clear()
             self.pending.append(audio)
+        import time
+        deadline = time.monotonic() + len(audio)/self.rate + self.margin_s
         while not self.idle.wait(0.05):
+            if time.monotonic() > deadline:  # the output stopped pulling audio (device gone): let the caller fall back
+                with self.lock:
+                    self.pending.clear()
+                    self.idle.set()
+                raise RuntimeError('audio output stalled')
             if cancel.is_set():
                 with self.lock:
                     self.pending.clear()
