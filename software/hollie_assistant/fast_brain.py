@@ -18,7 +18,8 @@ SYSTEM = ("You are Hollie, a friendly home robot that lives with a family. You a
           "markdown. If the request needs a tool, call exactly one tool and say nothing else. Use ask_big_brain for "
           "anything that needs current information (weather, news, scores, prices), medical, legal or money advice, "
           "long planning, or anything you are not sure about. "
-          "People may speak English, Mandarin Chinese, or mix both. Reply in the language the person used.")
+          "Never give medical, legal, financial or investment advice yourself, not even a refusal: call "
+          "ask_big_brain. People may speak English, Mandarin Chinese, or mix both. Reply in the language the person used.")
 
 
 def _tool(name, description, properties, required):
@@ -27,7 +28,7 @@ def _tool(name, description, properties, required):
 
 
 TOOLS = [
-    _tool('ask_big_brain', 'Hand the question to a larger, slower cloud model.', {'question': {'type': 'string'}}, ['question']),
+    _tool('ask_big_brain', 'Hand the question to a larger, slower cloud model.', {}, []),  # no arguments: faster
     _tool('get_calendar', 'Read the shared family calendar for one day.',
           {'day': {'type': 'string', 'enum': ['today', 'tomorrow']}}, ['day']),
     _tool('look', 'Take a photo with the head camera and answer a question about what is visible right now.',
@@ -38,7 +39,7 @@ NAMES = [t['function']['name'] for t in TOOLS]
 
 @dataclass(frozen=True)
 class Decision:
-    kind: str          # 'answer' | 'handoff' | 'unavailable'
+    kind: str          # 'answer' | 'handoff' | 'slow' (timed out) | 'unavailable' (off or broken)
     text: str = ''
     tool: str = ''
 
@@ -89,7 +90,10 @@ class FastBrain:
             return Decision('unavailable')
         try:
             message = self._ask(question)
-        except Exception:  # refused, timeout, HTTP error, bad JSON: Hollie carries on without the fast brain
+        except Exception as exc:  # Hollie carries on without the fast brain
+            reason = getattr(exc, 'reason', exc)
+            if isinstance(exc, (TimeoutError, socket.timeout)) or isinstance(reason, (TimeoutError, socket.timeout)):
+                return Decision('slow')  # Studio busy: still worth a bridge line before agy
             return Decision('unavailable')
         calls = message.get('tool_calls') or []
         content = message.get('content') or ''
@@ -101,6 +105,8 @@ class FastBrain:
 
     def opinion(self, question):
         d = self.decide(question)
+        if d.kind == 'slow':
+            return 'unavailable'
         if d.kind == 'handoff':
             return d.tool or 'ask_big_brain'
         return d.kind

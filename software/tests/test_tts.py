@@ -46,6 +46,15 @@ class TTSTests(unittest.TestCase):
         self.assertIsNone(FallbackTTS(type('B', (), {'speak': lambda s, t, c: (_ for _ in ()).throw(RuntimeError())})(),
                                       type('P', (), {'speak': lambda s, t, c: None})()).last_first_audio_s)
 
+    def test_prepared_line_skips_synthesis(self):
+        engine, player = FakeEngine(), Player()
+        v = KokoroVoice(None, None, engine=engine, play=player, lead_s=0.0)
+        v.prepare(['Let me think about that.'])
+        self.assertEqual(len(engine.calls), 1)
+        v.speak('Let me think about that.', Event())
+        self.assertEqual(len(engine.calls), 1)
+        self.assertEqual(len(player.played), 1)
+
     def test_cancel_stops_before_next_sentence(self):
         cancel = Event()
         player = Player(on_play=lambda n: cancel.set())
@@ -98,7 +107,8 @@ class BuildVoiceTests(unittest.TestCase):
         h = self._build()
         self.assertIsInstance(h.tts, FallbackTTS)
         self.assertEqual(h.tts.primary.voice, 'af_heart')
-        self.assertEqual(len(h.tts.primary.engine.calls), 1)  # warmed up at start
+        self.assertEqual(len(h.tts.primary.engine.calls), 2)  # warm-up + pre-rendered bridge line
+        self.assertIn('Let me think about that.', h.tts.primary.cache)
 
     def test_kokoro_plays_through_continuous_stream(self):
         import sys, types

@@ -115,7 +115,7 @@ class Hollie:
             if decision.kind == 'answer':
                 self.last_brain = 'fast'
                 return speakable(decision.text)
-            if decision.kind == 'handoff':
+            if decision.kind in ('handoff', 'slow'):
                 bridge = self._bridge(text, cancel)
         try:
             return self._ask_agy(r, cancel)
@@ -305,6 +305,7 @@ def build(settings):
                                 settings.voice, settings.voice_speed, play=play, lead_s=lead_s)
             t0 = time.monotonic()
             voice.warm()
+            voice.prepare([PHRASES['bridge_en']])  # Chinese voice comes with the bilingual work
             tts = FallbackTTS(voice, audio)
             log.info('voice engine=kokoro voice=%s warm_s=%.2f', settings.voice, time.monotonic()-t0)
         except Exception as exc:  # model or package missing: keep talking with Piper
@@ -325,7 +326,7 @@ def build(settings):
 
 
 def run_forever(settings):
-    from .listen import UtteranceCollector, WakeClient
+    from .listen import VAD_SILENCE_S, UtteranceCollector, WakeClient
     for d in (settings.state_dir, settings.work_dir):
         d.mkdir(parents=True, exist_ok=True, mode=0o700)
     handler = RotatingFileHandler(settings.state_dir/'hollie.log', maxBytes=1_000_000, backupCount=3)
@@ -349,7 +350,7 @@ def run_forever(settings):
         if vad is None:
             return UtteranceCollector()
         vad.reset()
-        return UtteranceCollector(is_speech=vad.is_speech)
+        return UtteranceCollector(is_speech=vad.is_speech, silence_s=VAD_SILENCE_S)
 
     while True:
         collector, last_detection = None, float('-inf')

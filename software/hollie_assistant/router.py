@@ -3,7 +3,9 @@ from dataclasses import dataclass
 import re
 
 FILLER = {'you', 'uh', 'um', 'hmm'}
-STOP = {'stop', 'cancel', 'never mind', 'nevermind', 'be quiet', 'quiet', 'shut up'}
+STOP = {'stop', 'cancel', 'never mind', 'nevermind', 'be quiet', 'quiet', 'shut up', 'can you stop talking',
+        'please stop', 'stop please', 'quiet please', "that's enough", 'shush'}
+NAMES = {'hollie', 'holly'}
 STATUS = {'are you there', 'are you awake', 'status'}
 CALENDAR = ('calendar', 'schedule', 'agenda', 'plans', 'happening today', 'happening tomorrow')
 VISION = ('what do you see', 'what can you see', 'what am i holding', 'look at', "what's this",
@@ -25,11 +27,12 @@ def normalize(text):
 def route(text):
     question = text.strip()
     t = normalize(text)
+    bare = ' '.join(w for w in t.split() if w not in NAMES)  # "Hollie, are you there?" → "are you there"
     if not t or t in FILLER:
         return Route('empty', question=question)
-    if t in STOP or t.startswith(('stop talking', 'stop it')):
+    if t in STOP or bare in STOP or t.startswith(('stop talking', 'stop it')):
         return Route('stop', question=question)
-    if t in STATUS:
+    if t in STATUS or bare in STATUS:
         return Route('status', question=question)
     if any(w in t for w in CALENDAR):
         return Route('calendar', 1 if 'tomorrow' in t.split() else 0, question)

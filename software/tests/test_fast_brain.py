@@ -50,8 +50,8 @@ class FastBrainTests(unittest.TestCase):
     def test_refused_is_unavailable(self):
         self.assertEqual(brain(Opener(exc=URLError(ConnectionRefusedError()))).decide('x').kind, 'unavailable')
 
-    def test_total_timeout_is_unavailable(self):
-        self.assertEqual(brain(Opener(exc=TimeoutError())).decide('x').kind, 'unavailable')
+    def test_total_timeout_is_slow_not_answer(self):
+        self.assertEqual(brain(Opener(exc=TimeoutError())).decide('x').kind, 'slow')
 
     def test_http_error_is_unavailable(self):
         exc = HTTPError('http://x', 500, 'boom', {}, io.BytesIO(b''))
@@ -87,6 +87,16 @@ class FastBrainTests(unittest.TestCase):
         self.assertEqual(cal['function']['parameters']['properties']['day']['enum'], ['today', 'tomorrow'])
 
 
+
+class FastBrainSlowTests(unittest.TestCase):
+    def test_timeout_is_slow(self):
+        self.assertEqual(brain(Opener(exc=TimeoutError())).decide('x').kind, 'slow')
+        self.assertEqual(brain(Opener(exc=URLError(TimeoutError()))).decide('x').kind, 'slow')
+
+    def test_ask_big_brain_has_no_arguments(self):
+        abb = next(t for t in TOOLS if t['function']['name'] == 'ask_big_brain')
+        self.assertEqual(abb['function']['parameters'], {'type': 'object', 'properties': {}, 'required': []})
+        self.assertIn('not even a refusal', SYSTEM)
 
 class BuildFastBrainTests(unittest.TestCase):
     def test_build_wires_fast_brain_only_when_url_set(self):

@@ -51,12 +51,23 @@ class KokoroVoice:
         self.play = play or play_samples
         self.lead_s = lead_s  # silence before the first sentence: the speaker's amp wakes up during it
         self.last_first_audio_s = None
+        self.cache = {}
 
     def warm(self):
         """The first synthesis is slow; do one at start-up so the first reply isn't delayed."""
         self.engine.create('Ready.', voice=self.voice, speed=self.speed, lang=self.lang)
 
+    def prepare(self, lines):
+        """Synthesize fixed lines (the bridge) once, so they play the moment they're needed."""
+        for line in lines:
+            self.cache[line] = self.engine.create(line, voice=self.voice, speed=self.speed, lang=self.lang)
+
     def speak(self, text, cancel):
+        if text in self.cache:
+            samples, rate = self.cache[text]
+            self.last_first_audio_s = 0.0
+            self.play(samples, rate, cancel)
+            return
         sentences = split_sentences(text)
         ready = queue.Queue(maxsize=2)
 

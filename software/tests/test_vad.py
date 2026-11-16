@@ -71,6 +71,17 @@ class CollectorWithVadTests(unittest.TestCase):
         self.assertEqual(n, 50)           # 4.0 s / 80 ms
 
 
+class SilenceWaitTests(unittest.TestCase):
+    def test_vad_silence_is_0_7(self):
+        from hollie_assistant.listen import VAD_SILENCE_S, UtteranceCollector
+        self.assertEqual(VAD_SILENCE_S, 0.7)
+        script = iter([True] * 5 + [False] * 100)
+        c = UtteranceCollector(is_speech=lambda chunk: next(script), silence_s=VAD_SILENCE_S)
+        n = 0
+        while not c.feed(pcm(1280)):
+            n += 1
+        self.assertEqual(n + 1, 5 + 9)   # 9 × 80 ms ≥ 0.7 s
+
 MODEL = Path(os.environ.get('SILERO_MODEL', Path.home()/'hollie-assistant/models/silero_vad.onnx'))
 SAMPLE = Path(__file__).parent/'data/question_16k.wav'
 

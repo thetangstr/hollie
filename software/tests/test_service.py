@@ -358,6 +358,13 @@ class FastBrainServiceTests(ServiceBase):
         self.assertEqual(line['answer_s'], 1.0)
         self.assertIsNone(line['bridge_s'])
 
+    def test_slow_speaks_bridge(self):
+        brain, tts = FakeBrain(), FakeTTS()
+        h = self.make(brain, tts=tts, fast=FakeFast(Decision('slow')))
+        h.answer('tell me a joke', Event())
+        self.assertEqual(tts.spoken, ["Let me think about that."])
+        self.assertEqual(len(brain.calls), 1)
+
     def test_turn_logs_stage_timings(self):
         log = FakeTurnLog()
         tts = FakeTTS()

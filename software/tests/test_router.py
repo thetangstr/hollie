@@ -31,3 +31,12 @@ class RouterTests(unittest.TestCase):
     def test_question_keeps_original_text(self):
         self.assertEqual(route('  What is the capital of Australia? ').question, 'What is the capital of Australia?')
         self.assertIsInstance(route('stop'), Route)
+
+
+class MorePhraseTests(unittest.TestCase):
+    def test_more_stop_and_status_phrases(self):
+        for t in ['Can you stop talking?', 'Please stop.', 'Stop, please.', 'Be quiet!', 'Quiet please', "That's enough.", 'Shush']:
+            self.assertEqual(route(t).kind, 'stop', t)
+        for t in ['Are you there, Hollie?', 'Are you there Holly', 'Hollie, are you there?']:
+            self.assertEqual(route(t).kind, 'status', t)
+        self.assertEqual(route('Can you stop the timer for the oven?').kind, 'general')

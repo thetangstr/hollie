@@ -8,6 +8,7 @@ from .devices import rms
 
 FORMAT = {'rate': 16000, 'width': 2, 'channels': 1}
 BYTES_PER_SECOND = 32000
+VAD_SILENCE_S = 0.7  # Silero is reliable enough to end sooner than the loudness threshold (1.0 s)
 
 
 class WakeClient:
