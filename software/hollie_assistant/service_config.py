@@ -1,0 +1,55 @@
+"""Settings for the always-on Hollie voice service. No credentials live here."""
+from dataclasses import dataclass, field, fields
+import json
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from .config import ConfigError
+
+
+@dataclass
+class ServiceSettings:
+    home: Path = field(default_factory=lambda: Path.home()/'hollie-assistant')
+    agy: Path = field(default_factory=lambda: Path.home()/'.local/bin/agy')
+    model: str = 'gemini-3.8-flash-low'
+    print_timeout_s: int = 30
+    timezone: str = 'America/Los_Angeles'
+    calendar_id: str = ''
+    calendar_name: str = 'Family'
+    microphone: str = 'Logitech Webcam C925e'
+    camera: str = 'Logitech Webcam C925e'
+    ffmpeg: str = '/opt/homebrew/bin/ffmpeg'
+    wake_names: list = field(default_factory=lambda: ['hey_jarvis'])
+    reserve_percent: float = 20.0
+    usage_max_age_s: int = 600
+    follow_up_s: int = 30
+
+    @property
+    def state_dir(self): return self.home/'state'
+    @property
+    def work_dir(self): return self.home/'brain'
+    @property
+    def status_file(self): return self.state_dir/'status.json'
+    @property
+    def stop_request(self): return self.state_dir/'stop.request'
+    @property
+    def calendar_token_file(self): return self.home/'secrets/calendar-token.json'
+
+    def validate(self):
+        if not self.model.startswith('gemini-'): raise ConfigError('Only Gemini models on the Pro allowance are allowed.')
+        if not 0 < self.print_timeout_s <= 60: raise ConfigError('print_timeout_s must be 1..60.')
+        if not 0 <= self.reserve_percent <= 90: raise ConfigError('reserve_percent must be 0..90.')
+        if not 0 <= self.follow_up_s <= 120: raise ConfigError('follow_up_s must be 0..120.')
+        if not self.wake_names or not all(isinstance(n, str) and n for n in self.wake_names):
+            raise ConfigError('wake_names must be a non-empty list of names.')
+        ZoneInfo(self.timezone)
+        return self
+
+    @classmethod
+    def load(cls, path):
+        data = json.loads(Path(path).read_text())
+        known = {f.name for f in fields(cls)}
+        if set(data)-known: raise ConfigError('Unknown configuration fields: '+', '.join(sorted(set(data)-known)))
+        for k in ('home', 'agy'):
+            if k in data: data[k] = Path(data[k]).expanduser()
+        return cls(**data).validate()
