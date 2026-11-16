@@ -253,7 +253,9 @@ class RunForeverStartTests(unittest.TestCase):
             try:
                 with self.assertRaises(Stop):
                     svc.run_forever(ServiceSettings(home=Path(t), debug_hearing=True))
-                self.assertIn('hearing_log=on', (Path(t)/'state/hollie.log').read_text())
+                text = (Path(t)/'state/hollie.log').read_text()
+                self.assertIn('hearing_log=on', text)
+                self.assertIn('vad=loudness', text)  # no model in the temp home → loudness fallback
             finally:
                 svc.MicStream, svc.build, svc.signal.signal = saved
                 for h in list(svc.log.handlers): svc.log.removeHandler(h); h.close()

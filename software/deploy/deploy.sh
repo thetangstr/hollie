@@ -8,6 +8,18 @@ rsync -a --delete \
   --exclude '__pycache__' --exclude 'model_proxy.py' --exclude 'budget.py' --exclude 'bootstrap.py' \
   --exclude 'agent.py' --exclude 'context.py' --exclude 'foreground.py' \
   "$HERE/hollie_assistant/" "$HOST:hollie-assistant/software/hollie_assistant/"
+scp -q "$HERE/requirements.txt" "$HOST:hollie-assistant/software/requirements.txt"
+ssh -o BatchMode=yes "$HOST" '
+  set -e
+  cd ~/hollie-assistant
+  test -x venv/bin/python || ~/.local/bin/uv venv -q --python /opt/homebrew/bin/python3.14 venv
+  ~/.local/bin/uv pip install -q --python venv/bin/python -r software/requirements.txt
+  mkdir -p models
+  SHA=2623a2953f6ff3d2c1e61740c6cdb7168133479b267dfef114a4a3cc5bdd788f
+  if ! echo "$SHA  models/silero_vad.onnx" | shasum -a 256 -c -s 2>/dev/null; then
+    curl -sSL -m 60 -o models/silero_vad.onnx.tmp https://raw.githubusercontent.com/snakers4/silero-vad/v5.1.2/src/silero_vad/data/silero_vad.onnx
+    echo "$SHA  models/silero_vad.onnx.tmp" | shasum -a 256 -c -s && mv models/silero_vad.onnx.tmp models/silero_vad.onnx
+  fi'
 scp -q "$HERE/deploy/com.hollie.voice.plist" "$HOST:Library/LaunchAgents/com.hollie.voice.plist"
 scp -q "$HERE/deploy/hollie-debug.command" "$HOST:hollie-assistant/hollie-debug.command"
 ssh -o BatchMode=yes "$HOST" '

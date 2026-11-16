@@ -21,6 +21,7 @@ from .config import private_write
 from .hearing import HearingLog
 from .devices import CameraError, LevelMeter, MicError, MicStream, grab_frame
 from .router import route
+from .vad import load_vad
 from .service_config import ServiceSettings
 
 PHRASES = {
@@ -233,7 +234,15 @@ def run_forever(settings):
     announced_mic_loss = False
     meter = LevelMeter()
     hearing = HearingLog(settings.hearing_dir, settings.debug_keep) if settings.debug_hearing else None
-    log.info('started wake=%s hearing_log=%s', ','.join(settings.wake_names), 'on' if hearing else 'off')
+    vad = load_vad(settings)
+    log.info('started wake=%s hearing_log=%s vad=%s', ','.join(settings.wake_names), 'on' if hearing else 'off',
+             'silero' if vad else 'loudness')
+
+    def new_collector():
+        if vad is None:
+            return UtteranceCollector()
+        vad.reset()
+        return UtteranceCollector(is_speech=vad.is_speech)
 
     while True:
         collector, last_detection = None, float('-inf')
@@ -263,7 +272,7 @@ def run_forever(settings):
                     log.info('wake name=%s state=%s', name, hollie.state)
                     if hollie.on_detection():
                         _chime(CHIME_START)
-                        collector = UtteranceCollector()
+                        collector = new_collector()
                     else:
                         log.info('wake ignored')
         except MicError:

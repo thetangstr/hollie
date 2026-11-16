@@ -53,8 +53,9 @@ class WakeClient:
 
 
 class UtteranceCollector:
-    def __init__(self, threshold=300, silence_s=1.0, max_s=8.0, no_speech_s=4.0):
+    def __init__(self, threshold=300, silence_s=1.0, max_s=8.0, no_speech_s=4.0, is_speech=None):
         self.threshold = threshold
+        self.is_speech = is_speech or (lambda chunk: rms(chunk) > self.threshold)
         self.silence_bytes = int(silence_s * BYTES_PER_SECOND)
         self.max_bytes = int(max_s * BYTES_PER_SECOND)
         self.no_speech_bytes = int(no_speech_s * BYTES_PER_SECOND)
@@ -67,7 +68,7 @@ class UtteranceCollector:
     def feed(self, chunk):
         self.parts.append(chunk)
         self.total += len(chunk)
-        if rms(chunk) > self.threshold:
+        if self.is_speech(chunk):
             self.voiced, self.quiet = True, 0
         elif self.voiced:
             self.quiet += len(chunk)

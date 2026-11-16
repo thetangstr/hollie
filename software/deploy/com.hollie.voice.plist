@@ -5,7 +5,7 @@
   <key>Label</key><string>com.hollie.voice</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/opt/homebrew/bin/python3</string>
+    <string>/Users/shisan/hollie-assistant/venv/bin/python</string>
     <string>-m</string><string>hollie_assistant.service</string>
     <string>run</string>
     <string>--config</string><string>/Users/shisan/hollie-assistant/config.json</string>
