@@ -228,7 +228,8 @@ class Hollie:
             self.set_state('idle')
 
     def check_timers(self):
-        self.timer.check()
+        if self.state == 'idle' and not self.busy:  # never talk over a capture or a reply
+            self.timer.check()
 
     def _timer_done(self, message):
         """A timer ran out: chime and say so, even if nobody is talking to Hollie."""

@@ -35,6 +35,9 @@ TOOLS = [
           {'question': {'type': 'string'}}, ['question']),
 ]
 NAMES = [t['function']['name'] for t in TOOLS]
+# A small model that refuses ("I cannot provide financial advice") should have handed off instead.
+REFUSAL = re.compile(r"\bI(?:'m| am)? ?(?:cannot|can't|can not|am not able to|'m not able to|am unable to|'m unable to|not able to) "
+                     r"(?:provide|give|offer)\b", re.I)
 
 
 @dataclass(frozen=True)
@@ -101,6 +104,8 @@ class FastBrain:
         if name:
             return Decision('handoff', '', str(name))
         text = re.sub(r'<think>.*?</think>', '', content, flags=re.S).strip()
+        if text and REFUSAL.search(text):
+            return Decision('handoff', '', 'refusal')
         return Decision('answer', text) if text else Decision('handoff')
 
     def opinion(self, question):

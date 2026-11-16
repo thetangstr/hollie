@@ -98,6 +98,13 @@ class FastBrainSlowTests(unittest.TestCase):
         self.assertEqual(abb['function']['parameters'], {'type': 'object', 'properties': {}, 'required': []})
         self.assertIn('not even a refusal', SYSTEM)
 
+class RefusalTests(unittest.TestCase):
+    def test_refusal_is_handed_off(self):
+        for text in ['I cannot provide financial or investment advice. I recommend consulting a professional.',
+                     "I can't give medical advice, please see a doctor.", "I'm not able to provide legal advice."]:
+            self.assertEqual(brain(Opener(reply(text))).decide('x'), Decision('handoff', '', 'refusal'), text)
+        self.assertEqual(brain(Opener(reply('I cannot wait to help!'))).decide('x').kind, 'answer')
+
 class BuildFastBrainTests(unittest.TestCase):
     def test_build_wires_fast_brain_only_when_url_set(self):
         import tempfile

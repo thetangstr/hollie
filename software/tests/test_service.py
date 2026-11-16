@@ -383,6 +383,18 @@ class FastBrainServiceTests(ServiceBase):
         h.check_timers()
         self.assertEqual(tts.spoken, ['Your 1 minute timer is done.'])
 
+    def test_timer_waits_while_hollie_is_listening(self):
+        tts = FakeTTS()
+        h = self.make(tts=tts)
+        h.answer('set a timer for 1 minute', Event())
+        self.clock.t += 61
+        h.state = 'listening'
+        h.check_timers()
+        self.assertEqual(tts.spoken, [])
+        h.state = 'idle'
+        h.check_timers()
+        self.assertEqual(tts.spoken, ['Your 1 minute timer is done.'])
+
     def test_turn_logs_stage_timings(self):
         log = FakeTurnLog()
         tts = FakeTTS()
