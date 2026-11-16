@@ -41,6 +41,13 @@ ssh -o BatchMode=yes "$HOST" '
     plutil -p $P | grep -q custom-model-dir || /usr/libexec/PlistBuddy -c "Add :ProgramArguments: string --custom-model-dir" -c "Add :ProgramArguments: string /Users/shisan/voice-stack/wake-models" $P
     launchctl bootout gui/$(id -u)/com.smart-home.openwakeword 2>/dev/null || true; sleep 1
     launchctl bootstrap gui/$(id -u) $P
+  fi
+  # the room-trained model is all-or-nothing: 0.9 keeps 96% of real-room wakes and cuts near-miss triggers
+  P=~/Library/LaunchAgents/com.smart-home.openwakeword.plist
+  if ! plutil -p $P | grep -q -- --threshold; then
+    /usr/libexec/PlistBuddy -c "Add :ProgramArguments: string --threshold" -c "Add :ProgramArguments: string 0.9" $P
+    launchctl bootout gui/$(id -u)/com.smart-home.openwakeword 2>/dev/null || true; sleep 1
+    launchctl bootstrap gui/$(id -u) $P
   fi'
 scp -q "$HERE/deploy/com.hollie.voice.plist" "$HOST:Library/LaunchAgents/com.hollie.voice.plist"
 scp -q "$HERE/deploy/hollie-debug.command" "$HOST:hollie-assistant/hollie-debug.command"
