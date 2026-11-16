@@ -88,3 +88,13 @@ class CalendarTests(unittest.TestCase):
 
 
 if __name__ == '__main__':unittest.main()
+
+
+class CalendarRangeTests(CalendarTests):
+    def test_range_spans_whole_days(self):
+        svc=self.service([{'items':[event(), event('e2', '2026-11-20T09:00:00-08:00', '2026-11-20T10:00:00-08:00')]}])
+        result=svc.list_range('family@example.test', date(2026,11,15), 14, 'America/Los_Angeles')
+        self.assertTrue(result.ok)
+        self.assertEqual(len(result.events), 2)
+        self.assertEqual(self.calls[0][1]['timeMin'], day_bounds(date(2026,11,15),'America/Los_Angeles')[0])
+        self.assertEqual(self.calls[0][1]['timeMax'], day_bounds(date(2026,11,28),'America/Los_Angeles')[1])

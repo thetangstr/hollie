@@ -111,11 +111,15 @@ class CalendarService:
             for item in self._pages('/users/me/calendarList',{'maxResults':250})]
 
     def list_day(self,calendar_id,day,timezone_name):
+        return self.list_range(calendar_id,day,1,timezone_name)
+
+    def list_range(self,calendar_id,day,days,timezone_name):
         now=datetime.now(timezone.utc).isoformat()
         events=[]
         try:
             if not self.selected_id or calendar_id != self.selected_id:raise CalendarError('calendar_not_selected_or_denied')
-            start,end=day_bounds(day,timezone_name)
+            start,_=day_bounds(day,timezone_name)
+            _,end=day_bounds(day+timedelta(days=days-1),timezone_name)
             params={'timeMin':start,'timeMax':end,'timeZone':timezone_name,'singleEvents':'true',
                     'orderBy':'startTime','showDeleted':'false','maxResults':250}
             for item in self._pages('/calendars/'+quote(calendar_id,safe='')+'/events',params):

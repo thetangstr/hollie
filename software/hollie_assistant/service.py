@@ -14,14 +14,16 @@ from pathlib import Path
 import subprocess
 import sys
 from threading import Event, Lock, Thread
+from zoneinfo import ZoneInfo
 import time
 
 from .brain import Brain, agy_settings, speakable
-from .calendar_speech import local_day, say_day
+from .calendar import CalendarDay
+from .calendar_speech import calendar_lines, local_day, say_day
 from .config import private_write
 from .hearing import HearingLog
 from .devices import CameraError, LevelMeter, MicError, MicStream, grab_frame
-from .router import route
+from .router import Route, route
 from .timer import Timer
 from .vad import load_vad
 from .service_config import ServiceSettings
@@ -41,10 +43,20 @@ PHRASES = {
 }
 BRAIN_ERRORS = {'quota': 'quota', 'auth': 'auth'}
 WAKE_REFRACTORY_S = 2.0
+CALENDAR_DAYS = 14
 ECHO_TAIL_S = 1.5  # ignore wake words this long after Hollie stops talking (her own voice/echo)
 CHIME_START = '/System/Library/Sounds/Tink.aiff'
 CHIME_END = '/System/Library/Sounds/Pop.aiff'
 log = logging.getLogger('hollie')
+
+
+def _on_day(event, day, tz):
+    """Does this event (all-day or timed) touch the given local day?"""
+    if event.get('all_day'):
+        return event['start'][:10] <= day.isoformat() < event['end'][:10]
+    start = datetime.fromisoformat(event['start'].replace('Z', '+00:00')).astimezone(ZoneInfo(tz)).date()
+    end = datetime.fromisoformat(event['end'].replace('Z', '+00:00')).astimezone(ZoneInfo(tz)).date()
+    return start <= day <= end
 
 
 def _spawn_thread(fn):
@@ -108,10 +120,7 @@ class Hollie:
         if r.kind == 'calendar':
             if not self.settings.calendar_id or self.calendar is None:
                 return PHRASES['calendar_unset']
-            day = self.calendar.list_day(self.settings.calendar_id, local_day(r.day_offset, self.settings.timezone),
-                                         self.settings.timezone)
-            self.last_error = '' if day.ok else day.error
-            return say_day(day, 'tomorrow' if r.day_offset else 'today')
+            return self._calendar(text, r, cancel)
         bridge = None
         if r.kind == 'general' and self.fast is not None:
             decision = self.fast.decide(r.question)
@@ -120,6 +129,9 @@ class Hollie:
             if decision.kind == 'answer':
                 self.last_brain = 'fast'
                 return speakable(decision.text)
+            if decision.tool == 'get_calendar' and self.settings.calendar_id and self.calendar is not None:
+                self.last_route = 'calendar'  # the fast brain recognised a calendar question the keywords missed
+                return self._calendar(text, Route('calendar', 1 if 'tomorrow' in text.lower() else 0, text), cancel)
             if decision.kind in ('handoff', 'slow'):
                 bridge = self._bridge(text, cancel)
         try:
@@ -127,6 +139,37 @@ class Hollie:
         finally:
             if bridge is not None:
                 bridge.join()
+
+    def _calendar(self, text, r, cancel):
+        """Read 14 days of the Family calendar (read-only), then let the big brain answer the question from them.
+        If the brain can't (reserve, outage), fall back to reading out today or tomorrow locally."""
+        tz = self.settings.timezone
+        today = local_day(0, tz)
+        events = self.calendar.list_range(self.settings.calendar_id, today, CALENDAR_DAYS, tz)
+        if not events.ok:
+            self.last_error = events.error
+            return say_day(events, 'today')
+        target = local_day(r.day_offset, tz)
+        local = say_day(CalendarDay(True, events.calendar_id, events.calendar_name, target.isoformat(), tz,
+                                    events.fetched_at, [e for e in events.events if _on_day(e, target, tz)], ''),
+                        'tomorrow' if r.day_offset else 'today')
+        if not self.usage.allows():
+            return local
+        lines = calendar_lines(events.events, tz)
+        question = (f"The family calendar for the next {CALENDAR_DAYS} days (today is {today:%A %Y-%m-%d}; times are "
+                    f"local):\n" + ('\n'.join(lines) or 'No events.') +
+                    "\nAnswer only from these events; if the answer isn't there, say it isn't on the family calendar. "
+                    f"Question: {text}")
+        bridge = self._bridge(text, cancel)
+        try:
+            reply = self._ask_agy(Route('general', question=question), cancel)
+        finally:
+            bridge.join()
+        if cancel.is_set():
+            return ''
+        if self.last_error:
+            return local
+        return reply
 
     def _ask_agy(self, r, cancel):
         self.last_brain = 'agy'

@@ -39,8 +39,8 @@ class FakeUsage:
 
 class FakeCalendar:
     def __init__(self): self.calls = []
-    def list_day(self, calendar_id, day, tz):
-        self.calls.append((calendar_id, day, tz))
+    def list_range(self, calendar_id, day, days, tz):
+        self.calls.append((calendar_id, day, days, tz))
         return CalendarDay(True, calendar_id, 'Family', day.isoformat(), tz, 'now', [], '')
 
 
@@ -120,13 +120,13 @@ class ServiceTests(ServiceBase):
         self.clock.t = 60; h.answer('tell me a joke', Event())
         self.assertEqual([c[2] for c in brain.calls], [None, 'c1', None])
 
-    def test_calendar_never_calls_brain(self):
-        brain, cal = FakeBrain(), FakeCalendar()
+    def test_calendar_answers_locally_when_gemini_fails(self):
+        brain, cal = FakeBrain([BrainReply(False, '', '', 'failed')]), FakeCalendar()
         h = self.make(brain, calendar=cal)
         text = h.answer('what are our plans tomorrow', Event())
         self.assertEqual(text, "There's nothing on the family calendar tomorrow.")
-        self.assertEqual(cal.calls, [('fam', local_day(1, 'America/Los_Angeles'), 'America/Los_Angeles')])
-        self.assertEqual(brain.calls, [])
+        self.assertEqual(cal.calls, [('fam', local_day(0, 'America/Los_Angeles'), 14, 'America/Los_Angeles')])
+        self.assertEqual(len(brain.calls), 1)
 
     def test_calendar_unset(self):
         h = self.make(settings=ServiceSettings(home=Path(self.tmp.name)), calendar=None)
@@ -394,6 +394,34 @@ class FastBrainServiceTests(ServiceBase):
         h.state = 'idle'
         h.check_timers()
         self.assertEqual(tts.spoken, ['Your 1 minute timer is done.'])
+
+    def test_calendar_questions_go_to_gemini_with_the_events(self):
+        class RangeCalendar:
+            def __init__(self): self.calls = []
+            def list_range(self, calendar_id, start, days, tz):
+                from hollie_assistant.calendar import CalendarDay
+                self.calls.append((calendar_id, start, days, tz))
+                ev = [{'summary': 'Soccer', 'start': '2026-11-21T15:00:00-08:00', 'end': '2026-11-21T16:00:00-08:00',
+                       'all_day': False, 'location': ''}]
+                return CalendarDay(True, calendar_id, 'Family', start.isoformat(), tz, 'now', ev, '')
+        brain, tts, cal = FakeBrain(), FakeTTS(), RangeCalendar()
+        h = self.make(brain, tts=tts, calendar=cal, fast=FakeFast(Decision('handoff', '', 'get_calendar')))
+        self.assertEqual(h.answer('Are we busy on Saturday?', Event()), 'Fine.')
+        self.assertEqual(cal.calls[0][2], 14)
+        question = brain.calls[0][0]
+        self.assertIn('Sat 2026-11-21 3 PM to 4 PM: Soccer', question)
+        self.assertIn('Are we busy on Saturday?', question)
+        self.assertEqual(tts.spoken, ['Let me check that with Gemini.'])
+
+    def test_calendar_read_failure_is_never_an_empty_calendar(self):
+        class Broken:
+            def list_range(self, calendar_id, start, days, tz):
+                from hollie_assistant.calendar import CalendarDay
+                return CalendarDay(False, calendar_id, 'Family', start.isoformat(), tz, 'now', [], 'calendar_unavailable')
+        brain = FakeBrain()
+        h = self.make(brain, calendar=Broken())
+        self.assertEqual(h.answer("what's on the calendar today", Event()), "I couldn't reach the family calendar just now.")
+        self.assertEqual(brain.calls, [])
 
     def test_turn_logs_stage_timings(self):
         log = FakeTurnLog()

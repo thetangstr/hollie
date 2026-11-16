@@ -51,3 +51,17 @@ def say_day(day, when):
     if n > MAX_LISTED:
         return text + f'; and {n - MAX_LISTED} more.'
     return text + '.'
+
+
+def calendar_lines(events, timezone_name):
+    """One plain line per event, local time, for the brain to answer calendar questions from."""
+    lines = []
+    for e in sorted(events, key=lambda e: e['start']):
+        if e.get('all_day'):
+            when = f"{date.fromisoformat(e['start'][:10]):%a %Y-%m-%d} all day"
+        else:
+            start = datetime.fromisoformat(e['start'].replace('Z', '+00:00')).astimezone(ZoneInfo(timezone_name))
+            when = f"{start:%a %Y-%m-%d} {spoken_time(e['start'], timezone_name)} to {spoken_time(e['end'], timezone_name)}"
+        where = f" (at {e['location']})" if e.get('location') else ''
+        lines.append(f"{when}: {e['summary']}{where}")
+    return lines

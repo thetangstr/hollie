@@ -66,3 +66,14 @@ class CalendarSpeechTests(unittest.TestCase):
         pst = ZoneInfo(TZ)
         self.assertEqual(local_day(1, TZ, now=datetime(2026, 11, 15, 23, 59, tzinfo=pst)), date(2026, 11, 16))
         self.assertEqual(local_day(0, TZ, now=datetime(2026, 11, 16, 7, 59, tzinfo=timezone.utc)), date(2026, 11, 15))
+
+
+class CalendarLinesTests(unittest.TestCase):
+    def test_event_lines_for_the_brain(self):
+        from hollie_assistant.calendar_speech import calendar_lines
+        events = [{'summary': 'Soccer', 'start': '2026-11-21T15:00:00-08:00', 'end': '2026-11-21T16:30:00-08:00',
+                   'all_day': False, 'location': 'Field 3'},
+                  {'summary': 'Grandma visits', 'start': '2026-11-22', 'end': '2026-11-23', 'all_day': True, 'location': ''}]
+        self.assertEqual(calendar_lines(events, 'America/Los_Angeles'),
+                         ['Sat 2026-11-21 3 PM to 4:30 PM: Soccer (at Field 3)', 'Sun 2026-11-22 all day: Grandma visits'])
+        self.assertEqual(calendar_lines([], 'America/Los_Angeles'), [])
