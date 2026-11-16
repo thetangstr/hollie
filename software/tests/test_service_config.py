@@ -50,6 +50,16 @@ class ServiceSettingsTests(unittest.TestCase):
         with self.assertRaises(ConfigError):
             ServiceSettings(wake_names=[]).validate()
 
+    def test_debug_hearing_defaults_off(self):
+        s = ServiceSettings().validate()
+        self.assertFalse(s.debug_hearing)
+        self.assertEqual(s.debug_keep, 200)
+        self.assertEqual(s.hearing_dir, s.state_dir/'heard')
+
+    def test_debug_keep_must_be_positive(self):
+        with self.assertRaises(ConfigError):
+            ServiceSettings(debug_keep=0).validate()
+
     def test_paths_derive_from_home(self):
         s = ServiceSettings(home=Path('/tmp/h'))
         self.assertEqual(s.work_dir, Path('/tmp/h/brain'))

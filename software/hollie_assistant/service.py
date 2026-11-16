@@ -18,6 +18,7 @@ import time
 from .brain import Brain, agy_settings, speakable
 from .calendar_speech import local_day, say_day
 from .config import private_write
+from .hearing import HearingLog
 from .devices import CameraError, LevelMeter, MicError, MicStream, grab_frame
 from .router import route
 from .service_config import ServiceSettings
@@ -173,6 +174,22 @@ def _chime(path):
         pass
 
 
+def dispatch_capture(hollie, pcm, hearing):
+    """Transcribe one post-wake capture, optionally keep it (test mode), and hand the text to Hollie."""
+    try:
+        text = hollie.stt.transcribe(pcm[:256000])
+    except Exception as exc:
+        log.warning('transcribe failed error=%s', type(exc).__name__)
+        hollie.cancel_idle()
+        return
+    if hearing is not None:
+        try:
+            hearing.record(pcm[:256000], text, route(text).kind)
+        except OSError as exc:
+            log.warning('hearing log failed error=%s', type(exc).__name__)
+    hollie.on_utterance(text)
+
+
 def build(settings):
     from .audio import AudioClient
     from .calendar import CalendarService, GoogleCalendarHTTP, TokenSource
@@ -208,17 +225,9 @@ def run_forever(settings):
     mic = MicStream(settings)
     announced_mic_loss = False
     meter = LevelMeter()
-    log.info('started wake=%s', ','.join(settings.wake_names))
+    log.info('started wake=%s hearing_log=%s', ','.join(settings.wake_names), 'on' if hearing else 'off')
 
-    def transcribe_and_dispatch(pcm):
-        try:
-            text = hollie.stt.transcribe(pcm[:256000])
-        except Exception as exc:
-            log.warning('transcribe failed error=%s', type(exc).__name__)
-            hollie.cancel_idle()
-            return
-        hollie.on_utterance(text)
-
+    hearing = HearingLog(settings.hearing_dir, settings.debug_keep) if settings.debug_hearing else None
     while True:
         collector, last_detection = None, float('-inf')
         try:
@@ -234,17 +243,22 @@ def run_forever(settings):
                 if collector is not None:
                     if collector.feed(chunk):
                         _chime(CHIME_END)
+                        log.info('capture seconds=%.1f voiced=%s', collector.total/32000, collector.voiced)
                         if collector.voiced:
-                            Thread(target=transcribe_and_dispatch, args=(collector.pcm,), daemon=True).start()
+                            Thread(target=dispatch_capture, args=(hollie, collector.pcm, hearing), daemon=True).start()
                         else:
                             hollie.cancel_idle()
                         collector = None
                     continue
-                if wake.feed(chunk) and time.monotonic() - last_detection >= WAKE_REFRACTORY_S:
+                name = wake.feed(chunk)
+                if name and time.monotonic() - last_detection >= WAKE_REFRACTORY_S:
                     last_detection = time.monotonic()
+                    log.info('wake name=%s state=%s', name, hollie.state)
                     if hollie.on_detection():
                         _chime(CHIME_START)
                         collector = UtteranceCollector()
+                    else:
+                        log.info('wake ignored')
         except MicError:
             log.warning('microphone unavailable')
             hollie.set_state('error')

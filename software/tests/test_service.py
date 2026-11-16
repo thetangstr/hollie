@@ -9,7 +9,7 @@ from hollie_assistant.brain import BrainReply
 from hollie_assistant.calendar import CalendarDay
 from hollie_assistant.calendar_speech import local_day
 from hollie_assistant.devices import CameraError
-from hollie_assistant.service import PHRASES, Hollie
+from hollie_assistant.service import PHRASES, Hollie, dispatch_capture
 from hollie_assistant.service_config import ServiceSettings
 
 
@@ -48,6 +48,30 @@ class FakeTTS:
     def speak(self, text, cancel):
         self.spoken.append(text)
         if self.block: self.block.wait(2)
+
+
+class FakeHearing:
+    def __init__(self): self.records = []
+    def record(self, pcm, text, route): self.records.append((pcm, text, route))
+
+
+class FakeHollie:
+    def __init__(self, text): self.text, self.got, self.idled = text, [], 0
+    @property
+    def stt(self): return self
+    def transcribe(self, pcm): return self.text
+    def on_utterance(self, text): self.got.append(text)
+    def cancel_idle(self): self.idled += 1
+
+
+class DispatchTests(unittest.TestCase):
+    def test_hearing_only_when_enabled(self):
+        h, hearing = FakeHollie("what's the capital of france"), FakeHearing()
+        dispatch_capture(h, b'\x01\x00', None)
+        self.assertEqual(h.got, ["what's the capital of france"])
+        dispatch_capture(h, b'\x01\x00', hearing)
+        self.assertEqual(hearing.records, [(b'\x01\x00', "what's the capital of france", 'general')])
+        self.assertEqual(len(h.got), 2)
 
 
 class ServiceTests(unittest.TestCase):

@@ -23,6 +23,8 @@ class ServiceSettings:
     reserve_percent: float = 20.0
     usage_max_age_s: int = 600
     follow_up_s: int = 30
+    debug_hearing: bool = False
+    debug_keep: int = 200
 
     @property
     def state_dir(self): return self.home/'state'
@@ -33,6 +35,8 @@ class ServiceSettings:
     @property
     def stop_request(self): return self.state_dir/'stop.request'
     @property
+    def hearing_dir(self): return self.state_dir/'heard'
+    @property
     def calendar_token_file(self): return self.home/'secrets/calendar-token.json'
 
     def validate(self):
@@ -42,6 +46,7 @@ class ServiceSettings:
         if not 0 <= self.follow_up_s <= 120: raise ConfigError('follow_up_s must be 0..120.')
         if not self.wake_names or not all(isinstance(n, str) and n for n in self.wake_names):
             raise ConfigError('wake_names must be a non-empty list of names.')
+        if not isinstance(self.debug_keep, int) or self.debug_keep < 1: raise ConfigError('debug_keep must be >= 1.')
         ZoneInfo(self.timezone)
         return self
 

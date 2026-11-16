@@ -9,6 +9,7 @@ rsync -a --delete \
   --exclude 'agent.py' --exclude 'context.py' --exclude 'foreground.py' \
   "$HERE/hollie_assistant/" "$HOST:hollie-assistant/software/hollie_assistant/"
 scp -q "$HERE/deploy/com.hollie.voice.plist" "$HOST:Library/LaunchAgents/com.hollie.voice.plist"
+scp -q "$HERE/deploy/hollie-debug.command" "$HOST:hollie-assistant/hollie-debug.command"
 ssh -o BatchMode=yes "$HOST" '
   test -f ~/hollie-assistant/config.json || echo "{}" > ~/hollie-assistant/config.json
   U=$(id -u)
