@@ -36,8 +36,11 @@ TOOLS = [
 ]
 NAMES = [t['function']['name'] for t in TOOLS]
 # A small model that refuses ("I cannot provide financial advice") should have handed off instead.
-REFUSAL = re.compile(r"\bI(?:'m| am)? ?(?:cannot|can't|can not|am not able to|'m not able to|am unable to|'m unable to|not able to) "
-                     r"(?:provide|give|offer)\b", re.I)
+REFUSAL = re.compile(r"\bI(?:'m| am)? ?(?:cannot|can't|can not|am not able to|'m not able to|am unable to|'m unable to|"
+                     r"not able to) (?:provide|give|offer|diagnose|recommend|advise)\b"
+                     r"|\bI(?:'m| am) not (?:a |an )?(?:doctor|lawyer|financial|medical|licensed|qualified)\b"
+                     r"|\bas an AI\b", re.I)
+MARKUP = re.compile(r'</?\s*(?:think|tool_call|function)', re.I)  # reasoning or tool syntax must never be spoken
 
 
 @dataclass(frozen=True)
@@ -48,13 +51,17 @@ class Decision:
 
 
 def _tool_in_content(text):
-    for match in re.finditer(r'\{.*\}', text, flags=re.S):
-        try:
-            name = json.loads(match.group()).get('name')
-        except (ValueError, AttributeError):
+    """The first JSON object in text that names a tool, or None."""
+    decoder = json.JSONDecoder()
+    for i, ch in enumerate(text):
+        if ch != '{':
             continue
-        if isinstance(name, str):
-            return name
+        try:
+            obj, _ = decoder.raw_decode(text, i)
+        except ValueError:
+            continue
+        if isinstance(obj, dict) and isinstance(obj.get('name'), str):
+            return obj['name']
     return None
 
 
@@ -98,15 +105,33 @@ class FastBrain:
             if isinstance(exc, (TimeoutError, socket.timeout)) or isinstance(reason, (TimeoutError, socket.timeout)):
                 return Decision('slow')  # Studio busy: still worth a bridge line before agy
             return Decision('unavailable')
+        try:
+            return self._interpret(message)
+        except Exception:  # an odd reply shape is the server's problem, not the household's
+            return Decision('unavailable')
+
+    @staticmethod
+    def _interpret(message):
+        if not isinstance(message, dict):
+            raise ValueError('message')
         calls = message.get('tool_calls') or []
         content = message.get('content') or ''
-        name = calls[0].get('function', {}).get('name') if calls else _tool_in_content(content)
-        if name:
-            return Decision('handoff', '', str(name))
-        text = re.sub(r'<think>.*?</think>', '', content, flags=re.S).strip()
-        if text and REFUSAL.search(text):
+        if not isinstance(calls, list) or not isinstance(content, str):
+            raise ValueError('shape')
+        if calls:
+            fn = calls[0].get('function') if isinstance(calls[0], dict) else None
+            name = fn.get('name') if isinstance(fn, dict) else None
+            if not isinstance(name, str):
+                raise ValueError('tool call')
+            return Decision('handoff', '', name)
+        text = content.strip()
+        if MARKUP.search(text) or text.startswith(('{', '[')):
+            return Decision('handoff', '', _tool_in_content(text) or '')
+        if not text:
+            return Decision('handoff')
+        if REFUSAL.search(text):
             return Decision('handoff', '', 'refusal')
-        return Decision('answer', text) if text else Decision('handoff')
+        return Decision('answer', text)
 
     def opinion(self, question):
         d = self.decide(question)

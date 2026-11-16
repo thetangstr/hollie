@@ -105,6 +105,23 @@ class RefusalTests(unittest.TestCase):
             self.assertEqual(brain(Opener(reply(text))).decide('x'), Decision('handoff', '', 'refusal'), text)
         self.assertEqual(brain(Opener(reply('I cannot wait to help!'))).decide('x').kind, 'answer')
 
+class UncleanOutputTests(unittest.TestCase):
+    def test_reasoning_and_markup_never_spoken(self):
+        for content in ['<think>still thinking about it', 'reasoning here</think>Paris.',
+                        '<tool_call>{"name": "look", "arguments": {}}</tool_call><tool_call>{"name": "x"}</tool_call>',
+                        '<tool_call>{"name": "ask_big_bra', '{"name": "ask_big_brain"', '{"weird": 1}']:
+            self.assertEqual(brain(Opener(reply(content))).decide('x').kind, 'handoff', content)
+
+    def test_odd_message_shapes_are_unavailable_not_exceptions(self):
+        for body in [json.dumps({'choices': [{'message': None}]}), json.dumps({'choices': [{'message': {'content': ['a']}}]}),
+                     json.dumps({'choices': [{'message': {'tool_calls': 'oops'}}]}), json.dumps({'choices': []})]:
+            self.assertEqual(brain(Opener(body.encode())).decide('x').kind, 'unavailable', body)
+
+    def test_wider_refusals_hand_off(self):
+        for text in ['I cannot diagnose medical conditions, but take 400mg ibuprofen.',
+                     "I'm not a doctor, but you could try resting.", "As an AI, I can't recommend specific stocks."]:
+            self.assertEqual(brain(Opener(reply(text))).decide('x').kind, 'handoff', text)
+
 class BuildFastBrainTests(unittest.TestCase):
     def test_build_wires_fast_brain_only_when_url_set(self):
         import tempfile
