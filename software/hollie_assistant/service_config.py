@@ -27,6 +27,9 @@ class ServiceSettings:
     tts_engine: str = 'kokoro'
     voice: str = 'af_heart'
     voice_speed: float = 1.0
+    fast_brain_url: str = ''
+    fast_brain_connect_s: float = 0.4
+    fast_brain_total_s: float = 2.5
     debug_keep: int = 200
 
     @property
@@ -55,6 +58,10 @@ class ServiceSettings:
         if self.tts_engine not in ('kokoro', 'piper'): raise ConfigError("tts_engine must be 'kokoro' or 'piper'.")
         if not isinstance(self.voice, str) or not self.voice: raise ConfigError('voice must be a voice name.')
         if not 0.5 <= self.voice_speed <= 2.0: raise ConfigError('voice_speed must be 0.5..2.0.')
+        if self.fast_brain_url and not self.fast_brain_url.startswith('http://'):
+            raise ConfigError('fast_brain_url must be empty or http://host:port.')
+        if not 0.1 <= self.fast_brain_connect_s <= 2: raise ConfigError('fast_brain_connect_s must be 0.1..2.')
+        if not 0.5 <= self.fast_brain_total_s <= 10: raise ConfigError('fast_brain_total_s must be 0.5..10.')
         ZoneInfo(self.timezone)
         return self
 

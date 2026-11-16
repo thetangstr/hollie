@@ -1,0 +1,91 @@
+import io
+import json
+import unittest
+from urllib.error import HTTPError, URLError
+
+from hollie_assistant.fast_brain import Decision, FastBrain, SYSTEM, TOOLS
+
+
+def reply(content=None, tool=None):
+    msg = {'role': 'assistant', 'content': content}
+    if tool:
+        msg['tool_calls'] = [{'type': 'function', 'function': {'name': tool, 'arguments': '{}'}}]
+    return json.dumps({'choices': [{'message': msg}]}).encode()
+
+
+class Opener:
+    def __init__(self, body=None, exc=None):
+        self.body, self.exc, self.calls = body, exc, []
+    def __call__(self, request, timeout):
+        self.calls.append((request, timeout))
+        if self.exc:
+            raise self.exc
+        return io.BytesIO(self.body)
+
+
+def brain(opener):
+    return FastBrain('http://192.168.86.46:18080', opener=opener)
+
+
+class FastBrainTests(unittest.TestCase):
+    def test_plain_answer(self):
+        self.assertEqual(brain(Opener(reply('Canberra is the capital.'))).decide('capital?'),
+                         Decision('answer', 'Canberra is the capital.'))
+
+    def test_ask_big_brain_tool_call_is_handoff(self):
+        self.assertEqual(brain(Opener(reply(tool='ask_big_brain'))).decide('weather?').kind, 'handoff')
+
+    def test_other_tool_is_handoff_with_tool_name(self):
+        self.assertEqual(brain(Opener(reply(tool='get_calendar'))).decide('busy today?'),
+                         Decision('handoff', '', 'get_calendar'))
+
+    def test_tool_call_written_in_content_is_parsed(self):
+        d = brain(Opener(reply('{"name": "ask_big_brain", "arguments": {"question": "x"}}'))).decide('x')
+        self.assertEqual(d, Decision('handoff', '', 'ask_big_brain'))
+
+    def test_think_block_and_empty_are_handoff(self):
+        self.assertEqual(brain(Opener(reply('<think>hmm</think>'))).decide('x').kind, 'handoff')
+        self.assertEqual(brain(Opener(reply(''))).decide('x').kind, 'handoff')
+
+    def test_refused_is_unavailable(self):
+        self.assertEqual(brain(Opener(exc=URLError(ConnectionRefusedError()))).decide('x').kind, 'unavailable')
+
+    def test_total_timeout_is_unavailable(self):
+        self.assertEqual(brain(Opener(exc=TimeoutError())).decide('x').kind, 'unavailable')
+
+    def test_http_error_is_unavailable(self):
+        exc = HTTPError('http://x', 500, 'boom', {}, io.BytesIO(b''))
+        self.assertEqual(brain(Opener(exc=exc)).decide('x').kind, 'unavailable')
+
+    def test_garbage_body_is_unavailable(self):
+        self.assertEqual(brain(Opener(b'not json')).decide('x').kind, 'unavailable')
+
+    def test_request_body(self):
+        op = Opener(reply('ok'))
+        brain(op).decide('what is 7 times 8')
+        request, timeout = op.calls[0]
+        body = json.loads(request.data)
+        self.assertEqual(request.full_url, 'http://192.168.86.46:18080/v1/chat/completions')
+        self.assertEqual((body['model'], body['max_tokens'], body['temperature']), ('default_model', 160, 0))
+        self.assertEqual([m['role'] for m in body['messages']], ['system', 'user'])
+        self.assertEqual(body['messages'][0]['content'], SYSTEM)
+        self.assertEqual([t['function']['name'] for t in body['tools']], ['ask_big_brain', 'get_calendar', 'look'])
+        self.assertEqual(timeout, 2.5)
+
+    def test_off_when_url_empty(self):
+        op = Opener(reply('ok'))
+        self.assertEqual(FastBrain('', opener=op).decide('x').kind, 'unavailable')
+        self.assertEqual(op.calls, [])
+
+    def test_opinion(self):
+        self.assertEqual(brain(Opener(reply(tool='look'))).opinion('what do you see'), 'look')
+        self.assertEqual(brain(Opener(reply('Hi.'))).opinion('hello'), 'answer')
+        self.assertEqual(brain(Opener(exc=TimeoutError())).opinion('x'), 'unavailable')
+
+    def test_tools_shape(self):
+        cal = next(t for t in TOOLS if t['function']['name'] == 'get_calendar')
+        self.assertEqual(cal['function']['parameters']['properties']['day']['enum'], ['today', 'tomorrow'])
+
+
+if __name__ == '__main__':
+    unittest.main()

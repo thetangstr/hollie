@@ -60,6 +60,15 @@ class ServiceSettingsTests(unittest.TestCase):
         with self.assertRaises(ConfigError):
             ServiceSettings(debug_keep=0).validate()
 
+    def test_fast_brain_defaults(self):
+        s = ServiceSettings().validate()
+        self.assertEqual((s.fast_brain_url, s.fast_brain_connect_s, s.fast_brain_total_s), ('', 0.4, 2.5))
+
+    def test_fast_brain_validation(self):
+        for bad in ({'fast_brain_url': 'ftp://x'}, {'fast_brain_connect_s': 5}, {'fast_brain_total_s': 0.1}):
+            with self.assertRaises(ConfigError):
+                ServiceSettings(**bad).validate()
+
     def test_paths_derive_from_home(self):
         s = ServiceSettings(home=Path('/tmp/h'))
         self.assertEqual(s.work_dir, Path('/tmp/h/brain'))
