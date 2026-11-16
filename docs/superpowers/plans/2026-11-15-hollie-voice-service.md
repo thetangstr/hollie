@@ -295,3 +295,49 @@ Spec: the *Amendment 2026-11-16* section. Execution order: 14 → 15 → 16 → 
 - [ ] Sample set: 20 household questions played from the Studio speaker in 3 voices at about 1.5 m, captured through the hearing log, plus any owner clips. Expected texts are kept beside them on the M1 only.
 - [ ] Candidates on the M1: faster-whisper `tiny.en` (current), `base.en`, `small.en`, `distil-small.en` (int8), and Apple on-device recognition if a small Swift CLI works on macOS 26. Report WER, median and p90 latency, and RAM for each.
 - [ ] Pick the lowest WER with p90 ≤ 1.0 s for a 3 s clip. Back up `com.smart-home.whisper.plist`, switch the model (or the backend), and confirm live. Record the results in `stt-compare.md` (scores only, no transcripts); commit.
+
+## Phase 1c — voice and languages (added 2026-11-16, owner-approved)
+
+The owner auditioned 13 voices on Hollie's speaker. The pick was Kokoro `af_heart` ("voice 9"), in the int8 build ("use B"). The wake word stays English. Chinese and mixed Chinese–English understanding was also requested.
+
+### Task 18: Kokoro "Heart" voice with sentence streaming
+
+**Files:** Create `software/hollie_assistant/tts.py` and `software/tests/test_tts.py`. Modify `service_config.py`, `service.py` (`build`), `requirements.txt` (`kokoro-onnx`, `soundfile`) and `deploy/deploy.sh` (fetch the models with pinned sha256).
+
+**Interfaces:**
+- `split_sentences(text) -> list[str]`.
+- `KokoroVoice(model_path, voices_path, voice='af_heart', speed=1.0, engine=None, play=None)`.
+  - `.speak(text, cancel)` generates sentence by sentence on a producer thread, one sentence ahead of playback.
+  - Sentences are played in order; nothing more is played once `cancel` is set.
+  - `play(samples, rate, cancel)` defaults to a temporary WAV played with afplay.
+- `FallbackTTS(primary, backup).speak(text, cancel)`: on any exception from the primary, logs `tts fallback error=<class>` and speaks with the backup (Piper).
+- Config: `tts_engine: 'kokoro'|'piper' = 'kokoro'`, `voice: str = 'af_heart'`, `voice_speed: float = 1.0` (0.5–2.0).
+
+**Steps:**
+- [ ] Tests first (all with a fake engine and player):
+  - `test_split_sentences`
+  - `test_speaks_sentences_in_order`
+  - `test_cancel_stops_before_next_sentence`
+  - `test_fallback_on_primary_error`
+  - `test_voice_settings_validate`
+
+  Run them and watch them FAIL. Implement until they PASS.
+- [ ] Deploy:
+  - models in `~/hollie-assistant/models/` with sha256 checked:
+    - int8 `6e742170…06cb`
+    - voices `bca610b8…bf7d`
+  - live check: a general question is answered in the Heart voice.
+  - measure: the time from the answer arriving to the first audio is under 1 s.
+- [ ] Commit.
+
+### Task 19: Chinese and mixed Chinese–English (evaluate, then build)
+
+Assumption, pending the owner's word: Hollie answers in the language the person mostly used.
+
+- [ ] Speech-to-text evaluation on the M1, using the Task 17 method:
+  - candidates: SenseVoice-Small (sherpa-onnx) and multilingual Whisper `small`
+  - test set: the 20 English questions, plus 20 Mandarin and 20 mixed sentences, recorded through the cart's mic using the macOS Tingting/Meijia voices; real household voices are added when available
+  - pick on English WER (it must not lose to small.en by more than 0.02), Chinese CER, mixed accuracy and latency
+- [ ] Router: Chinese keywords for stop, status, calendar and vision, with tests. "Holly" is accepted as "Hollie".
+- [ ] Brain preamble: answer in the language the person used.
+- [ ] Voice: when a reply is mostly Chinese, use a Kokoro Mandarin voice (`zf_*`), or the Kokoro v1.1-zh model if mixed sentences sound wrong. Run an owner audition before switching.
