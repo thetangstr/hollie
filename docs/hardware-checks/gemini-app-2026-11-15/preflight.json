@@ -1,0 +1,26 @@
+{
+  "checked_at": "2026-11-16T03:10:34.299303+00:00",
+  "host": "shisans-mac-mini.local",
+  "architecture": "arm64",
+  "macos": "26.5.2",
+  "home_free_bytes": 142241755136,
+  "gemini_found_in_checked_app_directories": false,
+  "checked_app_directories": [
+    "/Applications",
+    "/Users/shisan/Applications"
+  ],
+  "installer": {
+    "official_download_url": "https://gemini.google/download/mac/",
+    "resolved_url": "https://dl.google.com/release2/j33ro/release/Gemini.dmg",
+    "http_status": 200,
+    "content_type": "application/x-apple-diskimage",
+    "content_length": 320577687,
+    "last_modified": "Fri, 13 Nov 2026 19:48:11 GMT"
+  },
+  "downloaded": false,
+  "installed_by_agent": false,
+  "app_authentication_status": "not tested; app not found",
+  "publisher_signature_status": "not tested; installer not downloaded",
+  "review_status": "owner goal/design review pending",
+  "next_action_after_review": "Download from the official current redirect, verify app signature and publisher, install and launch on M1; owner completes Google sign-in."
+}

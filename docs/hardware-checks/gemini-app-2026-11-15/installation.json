@@ -1,0 +1,31 @@
+{
+  "installed_at": "2026-11-16T03:16:52.250531+00:00",
+  "host": "shisans-mac-mini.local",
+  "source": {
+    "downloaded_at": "2026-11-16T03:15:30.466519+00:00",
+    "source": "https://gemini.google/download/mac/",
+    "resolved_url": "https://dl.google.com/release2/j33ro/release/Gemini.dmg",
+    "dmg_path": "/Users/shisan/Downloads/Gemini-hollie-20261115.dmg",
+    "bytes": 320577687,
+    "sha256": "1e870b6ab205282c7307886746c8bef7b3a8842c1b4c19047826344807469bfb"
+  },
+  "destination": "/Applications/Gemini.app",
+  "bundle": {
+    "CFBundleIdentifier": "com.google.GeminiMacOS",
+    "CFBundleName": "Gemini",
+    "CFBundleShortVersionString": "1.144.4.1467",
+    "CFBundleVersion": "1.144.4.1467",
+    "LSMinimumSystemVersion": "15.0"
+  },
+  "publisher": "Google LLC",
+  "team_id": "EQHXZ8M8AV",
+  "signature_verified": true,
+  "notarized": true,
+  "gatekeeper": "/Applications/Gemini.app: accepted\nsource=Notarized Developer ID",
+  "architecture": "arm64",
+  "dmg_detached": true,
+  "launch_observed": true,
+  "authentication_status": "owner sign-in required; account not selected by agent",
+  "launch_observed_at": "2026-11-16T03:18:15.169519+00:00",
+  "launch_observation": "Official Gemini welcome window; Sign in opened Google Accounts chooser in M1 Chrome."
+}

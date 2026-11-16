@@ -1,0 +1,39 @@
+{
+  "app_version": "1.144.4.1467",
+  "host": "shisans-mac-mini.local",
+  "pilot_policy": "owner explicitly starts and attends sessions",
+  "features": {
+    "app_install_and_visible_launch": {
+      "status": "supported",
+      "evidence": "Official installed app welcome window and Google account chooser observed via Screen Sharing"
+    },
+    "google_ai_pro_entitlement": {
+      "status": "untested",
+      "blocker": "owner sign-in pending"
+    },
+    "voice_input": {
+      "status": "untested"
+    },
+    "audible_reply": {
+      "status": "untested"
+    },
+    "image_attachment": {
+      "status": "untested"
+    },
+    "native_live_usb_camera": {
+      "status": "untested"
+    },
+    "shared_calendar": {
+      "status": "untested"
+    },
+    "custom_wake_phrase": {
+      "status": "untested"
+    }
+  },
+  "device_inventory": {
+    "method": "ffmpeg AVFoundation list_devices; no recording",
+    "c925e_video_index_observed": 0,
+    "c925e_audio_index_observed": 0,
+    "warning": "Indices changed since prior camera test; rediscover by device identity each time. Video index does not define audio index."
+  }
+}

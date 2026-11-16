@@ -1,6 +1,6 @@
 # Hollie subscription assistant — goal and design review
 
-Status: **Proposed for owner review. Native goal is active.** This replaces the API-first architecture; it is not a claim that the assistant is deployed.
+Status: **Owner approved app-first goal, plan and explicitly started pilot sessions on 2026-11-15. Native goal is active.** This replaces the API-first architecture; it is not a claim that the assistant is deployed.
 
 ## Goal
 
@@ -24,6 +24,8 @@ Why: use the subscription and its personal Google context, give the robot useful
 - C925e static capture passed: 1280 × 720, 29.62 fps, 356 frames over 12.019 seconds, zero failed reads. Evidence: `docs/hardware-checks/head-camera-2026-11-15/desktop-results.json`. No head motion was tested.
 - Google documents Mac voice dictation, image uploads and window sharing. This is not proof of continuous USB-webcam video, automatic speech output, Calendar access in this particular app/account or custom wake-word operation.
 - Preparatory Calendar, context and local speech code exists in `.worktrees/hollie-assistant/software/`. It has offline checks but no released end-to-end assistant. The old API proxy, budget and Hermes bootstrap are superseded and must not be deployed.
+
+- Official installer preflight: Google download endpoint returned HTTP 200 and a 320,577,687-byte DMG on dl.google.com; M1 has 142,241,755,136 bytes free. This checks reachability and space only, not publisher signature or app capabilities. Receipt: `docs/hardware-checks/gemini-app-2026-11-15/preflight.json`. The owner has now approved this goal/design; installation may proceed. Google sign-in and protected account consent remain owner actions.
 
 ## Approaches and recommendation
 
@@ -52,9 +54,9 @@ The agent owns installation preparation, inspection, local edits, tests, evidenc
 
 Execution method proposed: native implementation in this session, with bounded specialist help where it adds value and one fresh final code review if new bridge code is retained. This preserves the existing execution method. No per-task agent swarm is needed.
 
-## Review decision: access to spoken personal information
+## Approved pilot access policy
 
-A fresh builder review found no false claims about app capabilities. It identified one owner decision: may any nearby speaker request personal calendar information, or should personal answers require an owner-started session? Proposal for the first pilot: the owner explicitly starts and attends each session; do not treat the wake phrase or the sound of a voice as identity verification. This permits the attended tests while leaving unattended household/guest access disabled until the owner chooses a policy. Native app capability to enforce that policy is unverified; do not claim it exists.
+A fresh builder review found no false claims about app capabilities. The owner approved explicitly started and attended pilot sessions. Do not treat the wake phrase or the sound of a voice as identity verification. Unattended household/guest access remains outside this pilot. Native app capability to enforce a later access policy is unverified; do not claim it exists.
 
 ## Completion and reporting
 
@@ -64,7 +66,7 @@ For each stage save: date, app/version, action, pass/fail/blocked, sanitized evi
 
 ## Superpowers workflow
 
-Use **brainstorming** for this revised design review. After the owner reviews this document, use **writing-plans** to produce executable tasks for the app capabilities actually available, then **executing-plans**, **test-driven-development** for meaningful new code and **verification-before-completion**. Existing offline work remains preparatory and is reused only after inspection. This review is requested by the owner; it is not a new permission loop for routine implementation steps.
+The owner approved this revised design. Use **writing-plans** to produce executable tasks for the app capabilities actually available, then **executing-plans**, **test-driven-development** for meaningful new code and **verification-before-completion**. Existing offline work remains preparatory and is reused only after inspection. This review is requested by the owner; it is not a new permission loop for routine implementation steps.
 
 ## Primary references checked in this session
 
