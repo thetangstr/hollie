@@ -137,7 +137,7 @@ class BuildVoiceTests(unittest.TestCase):
         self.assertIsInstance(h.tts, FallbackTTS)
         self.assertEqual(h.tts.primary.voice, 'af_heart')
         self.assertEqual(len(h.tts.primary.engine.calls), 2)  # warm-up + pre-rendered bridge line
-        self.assertIn('Let me think about that.', h.tts.primary.cache)
+        self.assertIn('Let me check that with Gemini.', h.tts.primary.cache)
 
     def test_kokoro_plays_through_continuous_stream(self):
         import sys, types

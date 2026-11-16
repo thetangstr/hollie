@@ -35,8 +35,8 @@ PHRASES = {
     'calendar_unset': "The family calendar isn't set up yet.",
     'status_ok': "I'm here and listening.",
     'mic_lost': "My microphone is disconnected.",
-    'bridge_en': "Let me think about that.",
-    'bridge_zh': "我想一下。",
+    'bridge_en': "Let me check that with {name}.",
+    'bridge_zh': "我问一下{name}。",
 }
 BRAIN_ERRORS = {'quota': 'quota', 'auth': 'auth'}
 WAKE_REFRACTORY_S = 2.0
@@ -78,7 +78,8 @@ class Hollie:
 
     def _bridge(self, text, cancel):
         """Speak a short line while agy works, so the house hears something within a few seconds."""
-        line = PHRASES['bridge_zh'] if re.search(r'[\u4e00-\u9fff]', text) else PHRASES['bridge_en']
+        key = 'bridge_zh' if re.search(r'[\u4e00-\u9fff]', text) else 'bridge_en'
+        line = PHRASES[key].format(name=self.settings.big_brain_name)
         def run():
             try:
                 self.tts.speak(line, cancel)
@@ -305,7 +306,7 @@ def build(settings):
                                 settings.voice, settings.voice_speed, play=play, lead_s=lead_s)
             t0 = time.monotonic()
             voice.warm()
-            voice.prepare([PHRASES['bridge_en']])  # Chinese voice comes with the bilingual work
+            voice.prepare([PHRASES['bridge_en'].format(name=settings.big_brain_name)])  # Chinese voice comes with the bilingual work
             tts = FallbackTTS(voice, audio)
             log.info('voice engine=kokoro voice=%s warm_s=%.2f', settings.voice, time.monotonic()-t0)
         except Exception as exc:  # model or package missing: keep talking with Piper

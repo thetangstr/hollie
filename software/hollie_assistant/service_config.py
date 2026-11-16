@@ -29,6 +29,7 @@ class ServiceSettings:
     voice_speed: float = 1.0
     fast_brain_url: str = ''
     home_location: str = ''
+    big_brain_name: str = 'Gemini'  # spoken in the hand-off line: "Let me check that with Gemini."
     fast_brain_connect_s: float = 0.4
     fast_brain_total_s: float = 2.5
     debug_keep: int = 200

@@ -308,7 +308,7 @@ class FastBrainServiceTests(ServiceBase):
         brain, tts = FakeBrain(), FakeTTS()
         h = self.make(brain, tts=tts, fast=FakeFast(Decision('handoff', '', 'ask_big_brain')))
         self.assertEqual(h.answer("what's the weather tomorrow", Event()), 'Fine.')
-        self.assertEqual(tts.spoken, ["Let me think about that."])
+        self.assertEqual(tts.spoken, ["Let me check that with Gemini."])
         self.assertEqual(len(brain.calls), 1)
         self.assertEqual(h.last_brain, 'agy')
 
@@ -316,7 +316,7 @@ class FastBrainServiceTests(ServiceBase):
         tts = FakeTTS()
         h = self.make(tts=tts, fast=FakeFast(Decision('handoff')))
         h.answer('中国的首都是哪里', Event())
-        self.assertEqual(tts.spoken[0], '我想一下。')
+        self.assertEqual(tts.spoken[0], "我问一下Gemini。")
 
     def test_unavailable_falls_back_without_bridge(self):
         brain, tts = FakeBrain(), FakeTTS()
@@ -362,8 +362,15 @@ class FastBrainServiceTests(ServiceBase):
         brain, tts = FakeBrain(), FakeTTS()
         h = self.make(brain, tts=tts, fast=FakeFast(Decision('slow')))
         h.answer('tell me a joke', Event())
-        self.assertEqual(tts.spoken, ["Let me think about that."])
+        self.assertEqual(tts.spoken, ["Let me check that with Gemini."])
         self.assertEqual(len(brain.calls), 1)
+
+    def test_bridge_names_the_big_brain(self):
+        tts = FakeTTS()
+        s = ServiceSettings(home=Path(self.tmp.name), calendar_id='fam', big_brain_name='Claude')
+        h = self.make(tts=tts, settings=s, fast=FakeFast(Decision('handoff')))
+        h.answer('tell me a joke', Event())
+        self.assertEqual(tts.spoken, ['Let me check that with Claude.'])
 
     def test_turn_logs_stage_timings(self):
         log = FakeTurnLog()
