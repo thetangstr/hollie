@@ -25,3 +25,6 @@
 {"question": "Pause the living room TV.", "expect": "control_home"}
 {"question": "Start the vacuum.", "expect": "control_home"}
 {"question": "What is a thermostat?", "expect": "answer"}
+{"question": "Is the kitchen light on?", "expect": "control_home"}
+{"question": "All right, is the kitchen light on?", "expect": "control_home"}
+{"question": "What's the thermostat set to?", "expect": "control_home"}

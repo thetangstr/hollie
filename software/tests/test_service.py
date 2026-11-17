@@ -588,6 +588,17 @@ class FastBrainServiceTests(ServiceBase):
         self.assertEqual(ha.sent, ['turn off the kitchen lights'])
         self.assertEqual((h.last_route, h.last_brain), ('home', 'home_assistant'))
 
+    def test_her_name_and_lead_ins_are_not_sent_to_home_assistant(self):
+        for said, sent in (('Hey Hollie, turn on the kitchen lights.', 'turn on the kitchen lights.'),
+                           ('Hey Holly, your kitchen lights on.', 'your kitchen lights on.'),
+                           ('All right, is the kitchen light on?', 'is the kitchen light on?'),
+                           ('Okay Hollie please dim the office lights', 'dim the office lights'),
+                           ('all lights off', 'all lights off')):
+            with self.subTest(said=said):
+                ha = FakeHA((True, 'ok'))
+                self.make(fast=FakeFast(Decision('handoff', '', 'control_home')), ha=ha).answer(said, Event())
+                self.assertEqual(ha.sent, [sent])
+
     def test_garage_alarms_locks_and_cameras_are_never_sent(self):
         for text in ('open the garage door', 'disarm the alarm', 'unlock the front door', 'turn off the side door camera',
                      'turn off security', 'preheat the oven'):

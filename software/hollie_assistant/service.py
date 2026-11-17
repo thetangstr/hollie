@@ -51,6 +51,7 @@ CALENDAR_DAYS = 14
 STT_NOISE = {'thank you', 'thanks for watching', 'thank you for watching', 'thank you so much for watching',
              'please subscribe'}  # Whisper's usual inventions from non-speech; ignored in follow-up windows
 HOME_BLOCKED = re.compile(r'\b(garage|alarms?|arm|disarm|locks?|unlock|doors?|cameras?|security|oven)\b', re.I)
+LEAD_IN = re.compile(r"^(?:(?:hey|hi|ok|okay|alright|all right|so|um|uh|please|hollie|holly)\b[\s,.!]*)+", re.I)
 ECHO_TAIL_S = 1.5  # ignore wake words this long after Hollie stops talking (her own voice/echo)
 CHIME_START = '/System/Library/Sounds/Tink.aiff'
 CHIME_END = '/System/Library/Sounds/Pop.aiff'
@@ -163,7 +164,7 @@ class Hollie:
         if self.ha is None:
             return PHRASES['home_unset']
         self.last_brain = 'home_assistant'
-        done, said = self.ha.converse(text)
+        done, said = self.ha.converse(LEAD_IN.sub('', text.strip()) or text)
         if not said:
             self.last_error = 'home_unavailable'
             return PHRASES['home_down']
