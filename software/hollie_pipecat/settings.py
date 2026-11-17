@@ -13,7 +13,7 @@ class PipecatSettings:
     vad_stop_s: float = 0.25        # a short silence asks Smart Turn whether the person is done
     turn_fallback_s: float = 3.0    # Smart Turn said "not done": end anyway after this much silence
     turn_cap_s: float = 30.0        # longest single turn
-    stt_model: str = 'mlx-community/whisper-large-v3-turbo-q4'  # chosen by measurement in Task 5
+    stt_model: str = 'mlx-community/whisper-small-mlx'  # measured 2026-11-17: RTF 0.18 on the M1, multilingual
     voice_en: str = ''              # empty: the base voice
     voice_zh: str = 'zf_xiaobei'
     echo_cancel: bool = True        # off only to compare (barge-in needs it)
