@@ -56,7 +56,7 @@ def setup(script, state='idle', **kw):
 
 async def send(p, frames):
     """One frame at a time, so the Stamper's clock and the gate agree on when each frame happened."""
-    paced = [x for f in frames for x in (f, SleepFrame(sleep=0.001))]
+    paced = [x for f in frames for x in (f, SleepFrame(sleep=0.01))]
     return await run_test(p, frames_to_send=paced)
 
 
