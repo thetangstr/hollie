@@ -59,3 +59,55 @@ class RecordOnly(FrameProcessor):
     def _keep(self, text):
         self.hearing.record(bytes(self.audio), text, 'record-only')
         self.audio.clear()
+
+
+class SessionRecorder(FrameProcessor):
+    """Test sessions only: the whole microphone stream (after echo cancelling) as session-<t>/mic.wav, what the
+    speaker played as speaker.wav (16 kHz, via write_speaker), and the turn events with their position in the mic
+    stream, so a session can be replayed and labelled offline."""
+    EVENTS = ('UserStartedSpeakingFrame', 'UserStoppedSpeakingFrame', 'BotStartedSpeakingFrame',
+              'BotStoppedSpeakingFrame', 'VADUserStartedSpeakingFrame', 'VADUserStoppedSpeakingFrame',
+              'TranscriptionFrame', 'InterruptionFrame')
+
+    def __init__(self, directory, enabled, clock=time.time, **kwargs):
+        super().__init__(**kwargs)
+        self.dir, self.enabled, self.clock = Path(directory), enabled, clock
+        self.mic = self.speaker = self.events = None
+        self.mic_samples = 0
+
+    def _open(self):
+        import wave
+        session = self.dir/f'session-{int(self.clock())}'
+        session.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.mic, self.speaker = wave.open(str(session/'mic.wav'), 'wb'), wave.open(str(session/'speaker.wav'), 'wb')
+        for w in (self.mic, self.speaker):
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+        self.events = open(session/'events.jsonl', 'a')
+
+    def write_speaker(self, pcm16k):
+        if self.speaker is not None:
+            self.speaker.writeframes(pcm16k)
+
+    def event(self, name, **fields):
+        if self.events is not None:
+            self.events.write(json.dumps({'event': name, 'mic_s': round(self.mic_samples / 16000, 3), **fields},
+                                         ensure_ascii=False) + '\n')
+            self.events.flush()
+
+    async def process_frame(self, frame, direction):
+        await super().process_frame(frame, direction)
+        if self.enabled():
+            if self.mic is None:
+                self._open()
+            if isinstance(frame, InputAudioRawFrame):
+                self.mic.writeframes(frame.audio)
+                self.mic_samples += len(frame.audio) // 2
+            elif type(frame).__name__ in self.EVENTS:
+                self.event(type(frame).__name__, **({'text': frame.text} if isinstance(frame, TranscriptionFrame) else {}))
+        await self.push_frame(frame, direction)
+
+    def close(self):
+        for w in (self.mic, self.speaker, self.events):
+            if w is not None:
+                w.close()
+        self.mic = self.speaker = self.events = None

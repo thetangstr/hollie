@@ -78,3 +78,30 @@ class RecordOnlyTests(unittest.IsolatedAsyncioTestCase):
         p = RecordOnly(d/'record-only', HearingLog(d/'heard', keep=50), active=lambda: True)
         down, _ = await run_test(p, frames_to_send=[TranscriptionFrame('hello', '', '')])
         self.assertEqual([f.text for f in down if isinstance(f, TranscriptionFrame)], ['hello'])
+
+
+class SessionRecorderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_mic_and_events_recorded_in_test_sessions(self):
+        from pipecat.frames.frames import UserStartedSpeakingFrame
+        from hollie_pipecat.turnlog import SessionRecorder
+        d = Path(tempfile.mkdtemp())
+        rec = SessionRecorder(d, enabled=lambda: True, clock=iter(range(100)).__next__)
+        frames = [InputAudioRawFrame(audio=b'\x10\x00' * 320, sample_rate=16000, num_channels=1) for _ in range(5)]
+        await run_test(rec, frames_to_send=frames + [UserStartedSpeakingFrame()])
+        rec.close()
+        mic = list(d.glob('session-*/mic.wav'))
+        self.assertEqual(len(mic), 1)
+        import wave
+        with wave.open(str(mic[0])) as w:
+            self.assertEqual(w.getnframes(), 5 * 320)
+        events = (mic[0].parent/'events.jsonl').read_text()
+        self.assertIn('UserStartedSpeakingFrame', events)
+        self.assertIn('"mic_s"', events)
+
+    async def test_nothing_written_normally(self):
+        from hollie_pipecat.turnlog import SessionRecorder
+        d = Path(tempfile.mkdtemp())
+        rec = SessionRecorder(d, enabled=lambda: False)
+        await run_test(rec, frames_to_send=[InputAudioRawFrame(audio=b'\x10\x00' * 320, sample_rate=16000, num_channels=1)])
+        rec.close()
+        self.assertEqual(list(d.iterdir()), [])

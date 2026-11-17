@@ -20,14 +20,14 @@ class PipelineOrderTests(unittest.TestCase):
     def test_pipeline_order(self):
         watch = StudioWatch(lambda q: None)
         parts = bot.Parts(
-            transport_in=Fake('in'), gate=WakeGate(lambda c: False), stt=Fake('stt'),
+            transport_in=Fake('in'), recorder=Fake('recorder'), gate=WakeGate(lambda c: False), stt=Fake('stt'),
             record_only=RecordOnly('/nonexistent', None, active=lambda: False),
             directed=DirectedGate(lambda: False, lambda t, p: True, lambda: None), fast_paths=FastPaths(None),
             user_agg=Fake('user'), history=HistoryWindow(), tools=bot.LiveTools(lambda: []), watch=watch,
             llm=Fake('llm'), claim=ClaimGuard(), tts=Fake('tts'), transport_out=Fake('out'), tap=SpeakerTap(None),
             assistant_agg=Fake('assistant'))
         names = [type(p).__name__ if not isinstance(p, Fake) else p.name for p in bot.ordered(parts)]
-        self.assertEqual(names, ['in', 'WakeGate', 'stt', 'RecordOnly', 'DirectedGate', 'FastPaths', 'user',
+        self.assertEqual(names, ['in', 'recorder', 'WakeGate', 'stt', 'RecordOnly', 'DirectedGate', 'FastPaths', 'user',
                                  'HistoryWindow', 'LiveTools', '_Before', 'llm', '_After', 'ClaimGuard', 'tts', 'out',
                                  'SpeakerTap', 'assistant'])
 

@@ -28,6 +28,7 @@ CHIME = '/System/Library/Sounds/Tink.aiff'
 @dataclass
 class Parts:
     transport_in: Any
+    recorder: Any
     gate: Any
     stt: Any
     record_only: Any
@@ -46,7 +47,7 @@ class Parts:
 
 
 def ordered(p):
-    return [p.transport_in, p.gate, p.stt, p.record_only, p.directed, p.fast_paths, p.user_agg, p.history, p.tools,
+    return [p.transport_in, p.recorder, p.gate, p.stt, p.record_only, p.directed, p.fast_paths, p.user_agg, p.history, p.tools,
             p.watch.before, p.llm, p.watch.after, p.claim, p.tts, p.transport_out, p.tap, p.assistant_agg]
 
 
@@ -192,7 +193,7 @@ async def run(settings):  # pragma: no cover - the live service; parts are teste
     from .slow import CloudBrain, StudioWatch, ask_cloud, register_slow_tools
     from .stt import make_stt
     from .tools import register_fast_tools
-    from .turnlog import RecordOnly, TurnLog
+    from .turnlog import RecordOnly, SessionRecorder, TurnLog
     from .turns import turn_strategies, vad_params
     from .voice import BilingualTTS
     from .wake_gate import WakeGate
@@ -209,9 +210,21 @@ async def run(settings):  # pragma: no cover - the live service; parts are teste
         input_device_index=_input_device(b.microphone)))
 
     chime = _chime()
+    debug = lambda: b.debug_hearing or (b.state_dir/'record-only').exists()  # noqa: E731
+    recorder = SessionRecorder(b.hearing_dir/'sessions', enabled=debug)
+    plain_write = reference.write
+
+    def write_reference(pcm):  # the echo reference, and in test sessions the speaker track
+        plain_write(pcm)
+        recorder.write_speaker(pcm)
+    reference.write = write_reference
+
+    def wake():
+        recorder.event('wake')
+        play_chime(reference, chime)
     wake = WakeClient(b.wake_names)
     gate = WakeGate(lambda chunk: wake.feed(chunk) is not None, follow_up_s=b.follow_up_listen_s,
-                    turn_cap_s=settings.turn_cap_s, on_wake=lambda: play_chime(reference, chime))
+                    turn_cap_s=settings.turn_cap_s, on_wake=wake)
 
     house = None
     if b.ha_url and b.ha_token_file.exists():
@@ -251,13 +264,12 @@ async def run(settings):  # pragma: no cover - the live service; parts are teste
     context = LLMContext(messages=[{'role': 'system', 'content': SYSTEM}])
     aggregators = LLMContextAggregatorPair(context, user_params=LLMUserAggregatorParams(
         vad_analyzer=SileroVADAnalyzer(params=vad_params(settings)), user_turn_strategies=turn_strategies(settings)))
-    debug = lambda: b.debug_hearing or (b.state_dir/'record-only').exists()  # noqa: E731
     hearing = HearingLog(b.hearing_dir, b.debug_keep)
     timer = Timer(path=b.state_dir/'timer.json')
     stt = make_stt(settings)
     stt.dump, stt.dump_dir = debug, b.hearing_dir/'segments'
     parts = Parts(
-        transport_in=transport.input(), gate=gate, stt=stt,
+        transport_in=transport.input(), recorder=recorder, gate=gate, stt=stt,
         record_only=RecordOnly(b.state_dir/'record-only', hearing, active=lambda: gate.state != 'idle'),
         directed=DirectedGate(follow_up, studio_classifier(b.fast_brain_url, b.fast_brain_token),
                               lambda: (history.recent() or [None])[-1]),
@@ -295,6 +307,7 @@ async def run(settings):  # pragma: no cover - the live service; parts are teste
         await PipelineRunner(handle_sigint=True).run(task)
     finally:
         loop_task.cancel()
+        recorder.close()
 
 
 def main():  # pragma: no cover
