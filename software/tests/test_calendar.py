@@ -91,6 +91,25 @@ if __name__ == '__main__':unittest.main()
 
 
 class CalendarRangeTests(CalendarTests):
+    def test_every_calendar_the_account_can_read(self):
+        cals={'items':[{'id':'me@example.test','summary':'me@example.test','accessRole':'owner'},
+                       {'id':'home@example.test','summary':'Home','accessRole':'owner'},
+                       {'id':'busy@example.test','summary':'Busy only','accessRole':'freeBusyReader'}]}
+        svc=self.service([cals,{'items':[event('a', iCalUID='u1')]},{'items':[event('b', iCalUID='u1'), event('c', summary='Dentist')]}],
+                         selected='*')
+        result=svc.list_range('*', date(2026,11,15), 14, 'America/Los_Angeles')
+        self.assertTrue(result.ok)
+        self.assertEqual([c[0] for c in self.calls],
+                         ['/users/me/calendarList','/calendars/me%40example.test/events','/calendars/home%40example.test/events'])
+        self.assertEqual([(e['summary'], e['calendar']) for e in result.events],
+                         [('Soccer','me@example.test'),('Dentist','Home')])  # the shared invite appears once
+
+    def test_one_unreadable_calendar_fails_the_whole_read(self):
+        cals={'items':[{'id':'a@x','summary':'A','accessRole':'owner'},{'id':'b@x','summary':'B','accessRole':'reader'}]}
+        svc=self.service([cals,{'items':[event()]},TimeoutError()], selected='*')
+        result=svc.list_range('*', date(2026,11,15), 14, 'America/Los_Angeles')
+        self.assertEqual((result.ok, result.events), (False, []))
+
     def test_range_spans_whole_days(self):
         svc=self.service([{'items':[event(), event('e2', '2026-11-20T09:00:00-08:00', '2026-11-20T10:00:00-08:00')]}])
         result=svc.list_range('family@example.test', date(2026,11,15), 14, 'America/Los_Angeles')

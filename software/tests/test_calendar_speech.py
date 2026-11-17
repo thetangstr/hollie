@@ -78,6 +78,12 @@ class CalendarLinesTests(unittest.TestCase):
                          ['Sat 2026-11-21 3 PM to 4:30 PM: Soccer (at Field 3)', 'Sun 2026-11-22 all day: Grandma visits'])
         self.assertEqual(calendar_lines([], 'America/Los_Angeles'), [])
 
+    def test_lines_name_the_calendar_when_known(self):
+        from hollie_assistant.calendar_speech import calendar_lines
+        events = [{'summary': 'Dentist', 'start': '2026-11-22', 'end': '2026-11-23', 'all_day': True, 'location': '',
+                   'calendar': 'Home'}]
+        self.assertEqual(calendar_lines(events, 'America/Los_Angeles'), ['Sun 2026-11-22 all day: Dentist [Home calendar]'])
+
 
 class CalendarLineSafetyTests(unittest.TestCase):
     def test_event_text_cannot_add_lines(self):

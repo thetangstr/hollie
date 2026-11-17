@@ -15,6 +15,9 @@ SCOPES = frozenset(['https://www.googleapis.com/auth/calendar.events.readonly',
                     'https://www.googleapis.com/auth/calendar.calendarlist.readonly'])
 
 
+ALL='*'  # calendar_id meaning every calendar the account can read
+
+
 class CalendarError(RuntimeError):
     pass
 
@@ -170,6 +173,23 @@ class CalendarService:
             _,end=day_bounds(day+timedelta(days=days-1),timezone_name)
             params={'timeMin':start,'timeMax':end,'timeZone':timezone_name,'singleEvents':'true',
                     'orderBy':'startTime','showDeleted':'false','maxResults':250}
+            if calendar_id==ALL:  # every calendar the account can read, each event once; any failure fails the read
+                seen=set()
+                for cal in self.list_calendars():
+                    if cal['access_role'] not in ('owner','writer','reader'):continue  # free/busy has no details
+                    for e in self._events(cal['id'],params):
+                        key=e.pop('uid') or (e['summary'],e['start'])
+                        if key not in seen:seen.add(key);events.append(dict(e,calendar=cal['name']))
+                events.sort(key=lambda e:e['start'])
+                return CalendarDay(True,calendar_id,self.calendar_name,day.isoformat(),timezone_name,now,events)
+            for e in self._events(calendar_id,params):
+                e.pop('uid');events.append(e)
+            return CalendarDay(True,calendar_id,self.calendar_name,day.isoformat(),timezone_name,now,events)
+        except (CalendarError,TimeoutError,ValueError,KeyError,TypeError) as exc:
+            error=str(exc) if isinstance(exc,CalendarError) else 'calendar_unavailable'
+            return CalendarDay(False,calendar_id,self.calendar_name,str(day),timezone_name,now,[],error)
+
+    def _events(self,calendar_id,params):
             for item in self._pages('/calendars/'+quote(calendar_id,safe='')+'/events',params):
                 if item.get('status')=='cancelled':continue
                 begin,finish=item.get('start',{}),item.get('end',{})
@@ -181,12 +201,9 @@ class CalendarService:
                     'start':begin.get('date') if all_day else begin.get('dateTime'),
                     'end':finish.get('date') if all_day else finish.get('dateTime'),'all_day':all_day,
                     'location':'' if private else str(item.get('location',''))[:240],
-                    'source_url':item.get('htmlLink',''),'recurrence_id':item.get('recurringEventId')}
-                events.append(clean)
-            return CalendarDay(True,calendar_id,self.calendar_name,day.isoformat(),timezone_name,now,events)
-        except (CalendarError,TimeoutError,ValueError,KeyError,TypeError) as exc:
-            error=str(exc) if isinstance(exc,CalendarError) else 'calendar_unavailable'
-            return CalendarDay(False,calendar_id,self.calendar_name,str(day),timezone_name,now,[],error)
+                    'source_url':item.get('htmlLink',''),'recurrence_id':item.get('recurringEventId'),
+                    'uid':item.get('iCalUID')}
+                yield clean
 
 
 def calendar_tool(service,arguments,timezone_name):

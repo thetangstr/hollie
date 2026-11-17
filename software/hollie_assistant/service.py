@@ -41,6 +41,8 @@ PHRASES = {
     'calendar_unset': "The family calendar isn't set up yet.",
     'home_unset': "House control isn't set up yet.",
     'home_down': "I can't reach the house controls right now.",
+    'home_loading': "I'm still loading the house devices; try again in a moment.",
+    'home_unclear': "Sorry, I couldn't work out which device you meant.",
     'home_blocked': "I'm not allowed to control the garage, alarms, locks, cameras or the oven.",
     'status_ok': "I'm here and listening.",
     'mic_lost': "My microphone is disconnected.",
@@ -168,7 +170,11 @@ class Hollie:
         self.last_route = 'home'
         if HOME_BLOCKED.search(text):
             return PHRASES['home_blocked']
-        if args and args.get('action') and self.house is not None and self.house.ready:
+        if self.house is not None:  # never the built-in assistant then: it can reach whatever HA exposes
+            if not self.house.ready:
+                return PHRASES['home_loading']
+            if not (args and args.get('action')):
+                return PHRASES['home_unclear']
             self.last_brain, self.last_house_args = 'house', args
             try:
                 return self.house.act(args)
@@ -209,9 +215,9 @@ class Hollie:
             return local
         lines = calendar_lines(events.events, tz)
         now = spoken_time(datetime.now(timezone.utc).isoformat(), tz)
-        question = (f"The family calendar for the next {CALENDAR_DAYS} days (today is {today:%A %Y-%m-%d} and it is now "
+        question = (f"The household's calendars for the next {CALENDAR_DAYS} days (today is {today:%A %Y-%m-%d} and it is now "
                     f"{now}; times are local):\n" + ('\n'.join(lines) or 'No events.') +
-                    "\nAnswer only from these events; if the answer isn't there, say it isn't on the family calendar. "
+                    "\nAnswer only from these events; if the answer isn't there, say it isn't on the calendar. "
                     "Do not search the web for this. "
                     f"Question: {text}")
         reply = self._ask_agy(Route('general', question=question), cancel)

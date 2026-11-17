@@ -629,11 +629,16 @@ class FastBrainServiceTests(ServiceBase):
         self.assertEqual(fast.histories[1], [('turn on the office light', 'Turned on the Office Main Lights.',
                                               'control_home', args)])
 
-    def test_without_arguments_the_built_in_assistant_is_the_fallback(self):
-        house, ha = FakeHouse(), FakeHA((True, 'Turned on the light'))
-        h = self.make(fast=FakeFast(Decision('handoff', '', 'control_home')), house=house, ha=ha)
-        self.assertEqual(h.answer('Hey Hollie, kitchen lights on', Event()), 'Turned on the light')
-        self.assertEqual((house.acts, ha.sent), ([], ['kitchen lights on']))
+    def test_never_falls_back_to_the_built_in_assistant_when_the_house_is_set_up(self):
+        # the built-in assistant can reach whatever HA exposes (the garage, camera switches); the word list can't catch
+        # every phrasing ("the garages", "driveway cam"), so with house control set up it is never used
+        for house in (FakeHouse(), FakeHouse(ready=False)):
+            with self.subTest(ready=house.ready):
+                ha = FakeHA((True, 'Opened the garage'))
+                h = self.make(fast=FakeFast(Decision('handoff', '', 'control_home')), house=house, ha=ha)
+                said = h.answer('open the garages', Event())
+                self.assertEqual(ha.sent, [])
+                self.assertIn(said, (PHRASES['home_unclear'], PHRASES['home_loading']))
 
     def test_house_not_loaded_uses_the_static_tools(self):
         fast = FakeFast(Decision('answer', 'Hi.'))
