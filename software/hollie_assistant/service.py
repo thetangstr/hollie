@@ -582,7 +582,7 @@ def run_forever(settings):
                             _chime(CHIME_END)
                         log.info('capture seconds=%.1f voiced=%s follow_up=%s', collector.total/32000,
                                  collector.voiced, follow_up)
-                        if collector.voiced:
+                        if collector.voiced or hollie.record_only():  # sample sessions keep every capture
                             Thread(target=dispatch_capture, args=(hollie, collector.pcm, hearing, time.monotonic(),
                                                                   collector.early_only, busy_at_wake, follow_up),
                                    daemon=True).start()
