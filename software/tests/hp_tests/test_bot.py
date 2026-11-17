@@ -100,3 +100,12 @@ class WatchdogStartTests(unittest.TestCase):
         clock.now = 21
         w.check()
         self.assertEqual(exits, [75])
+
+
+class ChimeTests(unittest.TestCase):
+    def test_chime_goes_to_the_echo_reference_and_afplay(self):
+        from hollie_pipecat.echo import Reference
+        ref, ran = Reference(), []
+        bot.play_chime(ref, b'\x01\x00' * 100, popen=lambda argv, **kw: ran.append(argv))
+        self.assertEqual(len(ref.buffer), 200)
+        self.assertEqual(ran, [['/usr/bin/afplay', bot.CHIME]])

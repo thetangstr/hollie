@@ -10,8 +10,8 @@ import logging
 import time
 
 from pipecat.frames.frames import (BotStartedSpeakingFrame, BotStoppedSpeakingFrame, InputAudioRawFrame,
-                                   OutputAudioRawFrame, UserStartedSpeakingFrame, UserStoppedSpeakingFrame)
-from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+                                   UserStartedSpeakingFrame, UserStoppedSpeakingFrame)
+from pipecat.processors.frame_processor import FrameProcessor
 
 
 log = logging.getLogger('hollie_pipecat')
@@ -19,11 +19,11 @@ log = logging.getLogger('hollie_pipecat')
 
 class WakeGate(FrameProcessor):
     def __init__(self, detect, *, clock=time.monotonic, follow_up_s=15.0, echo_tail_s=1.5, pre_roll_s=0.5,
-                 turn_cap_s=30.0, chime=b'', chime_rate=16000, **kwargs):
+                 turn_cap_s=30.0, on_wake=lambda: None, **kwargs):
         super().__init__(**kwargs)
         self.detect, self.clock = detect, clock
         self.follow_up_s, self.echo_tail_s, self.pre_roll_s = follow_up_s, echo_tail_s, pre_roll_s
-        self.chime, self.chime_rate, self.turn_cap_s = chime, chime_rate, turn_cap_s
+        self.on_wake, self.turn_cap_s = on_wake, turn_cap_s  # on_wake plays the chime (outside the pipeline)
         self.turn_started = 0.0
         self.listen_requested = False
         self.state, self.follow_up, self.user_speaking = 'idle', False, False
@@ -88,9 +88,7 @@ class WakeGate(FrameProcessor):
             await self.broadcast_interruption()
         was_idle = self.state == 'idle'
         self.state, self.follow_up = 'listening', False
-        if self.chime:
-            await self.push_frame(OutputAudioRawFrame(audio=self.chime, sample_rate=self.chime_rate, num_channels=1),
-                                  FrameDirection.DOWNSTREAM)
+        self.on_wake()  # through the pipeline the chime would count as Hollie speaking, and block the question
         if was_idle:
             for _, earlier in self.pre_roll:
                 await self.push_frame(earlier, direction)

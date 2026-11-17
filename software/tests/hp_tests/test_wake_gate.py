@@ -49,7 +49,8 @@ def audio(n, start=0.0):
 
 
 def setup(script, state='idle', **kw):
-    gate = WakeGate(script.detect, clock=script.clock, chime=b'\x01\x00' * 160, **kw)
+    script.chimes = []
+    gate = WakeGate(script.detect, clock=script.clock, on_wake=lambda: script.chimes.append(script.now), **kw)
     gate.state = state
     return gate, Pipeline([Stamper(script), gate])
 
@@ -78,7 +79,8 @@ class WakeGateTests(unittest.IsolatedAsyncioTestCase):
         passed = times(down)
         self.assertAlmostEqual(passed[0], 0.52, places=2)  # the 0.5 s before (and including) the wake chunk
         self.assertAlmostEqual(passed[-1], 1.98, places=2)
-        self.assertEqual(len([f for f in down if isinstance(f, OutputAudioRawFrame)]), 1)  # the chime
+        self.assertEqual(s.chimes, [1.0])  # the chime plays outside the pipeline: it isn't Hollie speaking
+        self.assertFalse([f for f in down if isinstance(f, OutputAudioRawFrame)])
         self.assertEqual(gate.state, 'listening')
         self.assertFalse(gate.follow_up)
 

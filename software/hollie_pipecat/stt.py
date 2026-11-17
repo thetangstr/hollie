@@ -29,6 +29,17 @@ def stt_confidence(frame):
 
 
 class HollieWhisperMLX(WhisperSTTServiceMLX):
+    dump = None      # optional callable: True in test sessions
+    dump_dir = None  # where segment WAVs go (on the M1 only)
+
+    def _dump(self, audio):
+        import time, wave
+        from pathlib import Path
+        d = Path(self.dump_dir)
+        d.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with wave.open(str(d/f'segment-{time.time_ns()}.wav'), 'wb') as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(audio)
+
     async def run_stt(self, audio):
         try:
             import mlx_whisper
@@ -37,6 +48,10 @@ class HollieWhisperMLX(WhisperSTTServiceMLX):
             chunk = await asyncio.to_thread(mlx_whisper.transcribe, samples, path_or_hf_repo=self._settings.model,
                                             temperature=self._settings.temperature, language=None)
             text, lang, nsp, alp = summarize(chunk, self._settings.no_speech_prob)
+            if self.dump is not None and self.dump():  # test sessions: the exact audio Whisper got
+                self._dump(audio)
+            logger.debug(f'stt segment {len(audio) / 32000:.2f}s lang={lang} nsp={nsp} alp={alp} text={text!r} '
+                         f'raw={chunk.get("text", "")!r}')  # DEBUG is on only in test sessions
             await self.stop_processing_metrics()
             if text:
                 language = Language.ZH if lang == 'zh' else Language.EN

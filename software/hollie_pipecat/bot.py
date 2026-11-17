@@ -22,6 +22,7 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 log = logging.getLogger('hollie_pipecat')
 EXIT_RESTART = 75  # launchd KeepAlive restarts us
+CHIME = '/System/Library/Sounds/Tink.aiff'
 
 
 @dataclass
@@ -138,9 +139,16 @@ def keep_warm(ping, sleep=time.sleep, every_s=240, running=lambda: True):
 
 def _chime():
     """The wake chime as 16 kHz mono PCM (macOS Tink, as today's service plays)."""
-    out = subprocess.run(['/opt/homebrew/bin/ffmpeg', '-v', 'quiet', '-i', '/System/Library/Sounds/Tink.aiff',
+    out = subprocess.run(['/opt/homebrew/bin/ffmpeg', '-v', 'quiet', '-i', CHIME,
                           '-f', 's16le', '-ac', '1', '-ar', '16000', '-'], capture_output=True, timeout=10)
     return out.stdout
+
+
+def play_chime(reference, pcm, popen=subprocess.Popen):
+    """The wake chime, played beside the pipeline (not as Hollie's speech) and written to the echo reference so
+    the canceller removes it from the microphone."""
+    reference.write(pcm)
+    popen(['/usr/bin/afplay', CHIME], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def _input_device(name):
@@ -200,9 +208,10 @@ async def run(settings):  # pragma: no cover - the live service; parts are teste
         audio_in_filter=Pulse(EchoCanceller(reference, settings.aec_delay_ms), watchdog),
         input_device_index=_input_device(b.microphone)))
 
+    chime = _chime()
     wake = WakeClient(b.wake_names)
     gate = WakeGate(lambda chunk: wake.feed(chunk) is not None, follow_up_s=b.follow_up_listen_s,
-                    turn_cap_s=settings.turn_cap_s, chime=_chime())
+                    turn_cap_s=settings.turn_cap_s, on_wake=lambda: play_chime(reference, chime))
 
     house = None
     if b.ha_url and b.ha_token_file.exists():
@@ -245,8 +254,10 @@ async def run(settings):  # pragma: no cover - the live service; parts are teste
     debug = lambda: b.debug_hearing or (b.state_dir/'record-only').exists()  # noqa: E731
     hearing = HearingLog(b.hearing_dir, b.debug_keep)
     timer = Timer(path=b.state_dir/'timer.json')
+    stt = make_stt(settings)
+    stt.dump, stt.dump_dir = debug, b.hearing_dir/'segments'
     parts = Parts(
-        transport_in=transport.input(), gate=gate, stt=make_stt(settings),
+        transport_in=transport.input(), gate=gate, stt=stt,
         record_only=RecordOnly(b.state_dir/'record-only', hearing, active=lambda: gate.state != 'idle'),
         directed=DirectedGate(follow_up, studio_classifier(b.fast_brain_url, b.fast_brain_token),
                               lambda: (history.recent() or [None])[-1]),
