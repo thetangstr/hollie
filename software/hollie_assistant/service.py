@@ -473,8 +473,8 @@ def build(settings):
         from .tts import FallbackTTS, KokoroVoice, play_samples
         try:
             try:  # one always-open output: no clipped first words, no start-up per sentence
-                from .audio_out import ContinuousPlayer
-                play, lead_s = ContinuousPlayer(24000).play, 0.0
+                from .audio_out import ContinuousPlayer, default_output_id
+                play, lead_s = ContinuousPlayer(24000, device_id=default_output_id).play, 0.0
                 log.info('audio output=continuous')
             except Exception as exc:
                 log.warning('audio output=afplay reason=%s', type(exc).__name__)
