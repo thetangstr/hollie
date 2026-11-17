@@ -435,6 +435,59 @@ class FastBrainServiceTests(ServiceBase):
         self.assertIn('Are we busy on Saturday?', question)
         self.assertEqual(tts.spoken, ['Let me check that with Gemini.'])
 
+    def test_calendar_bridge_starts_before_the_usage_check_and_the_read(self):
+        """`agy -p /usage` can take seconds when stale; the house should already be hearing the bridge."""
+        seen, box = {}, {}
+        class SlowUsage(FakeUsage):
+            def allows(inner):
+                seen.setdefault('usage', box['h'].bridge_at is not None)
+                return True
+        class Cal(FakeCalendar):
+            def list_range(inner, *a):
+                seen.setdefault('read', box['h'].bridge_at is not None)
+                return super().list_range(*a)
+        tts = FakeTTS()
+        box['h'] = h = self.make(FakeBrain(), tts=tts, usage=SlowUsage(), calendar=Cal())
+        self.assertEqual(h.answer("what's on the family calendar this weekend", Event()), 'Fine.')
+        self.assertEqual(seen, {'usage': True, 'read': True})
+        self.assertEqual(tts.spoken, ['Let me check that with Gemini.'])
+
+    def test_follow_up_window_opens_after_an_answer(self):
+        h = self.make()
+        self.clock.t = 100.0
+        h.on_utterance('tell me a joke')  # answered and spoken at t=100
+        self.assertEqual(h.follow_up_open(101.0), 0)  # still inside the echo tail
+        remaining = h.follow_up_open(102.0)
+        self.assertAlmostEqual(remaining, 13.0)
+        self.assertEqual(h.state, 'listening')
+        self.assertEqual(h.follow_up_open(103.0), 0)  # one capture per window
+
+    def test_follow_up_window_closes_after_15_seconds(self):
+        h = self.make()
+        self.clock.t = 100.0
+        h.on_utterance('tell me a joke')
+        self.assertEqual(h.follow_up_open(115.5), 0)
+        self.assertEqual(h.state, 'idle')
+
+    def test_no_follow_up_window_when_the_answer_was_stopped(self):
+        stop = Event(); stop.set()
+        h = self.make()
+        self.clock.t = 100.0
+        h.busy, h.current_cancel = False, None
+        h._turn('tell me a joke', stop)
+        self.assertEqual(h.follow_up_open(102.0), 0)
+
+    def test_follow_up_window_can_be_turned_off(self):
+        h = self.make(settings=ServiceSettings(home=Path(self.tmp.name), follow_up_listen_s=0))
+        self.clock.t = 100.0
+        h.on_utterance('tell me a joke')
+        self.assertEqual(h.follow_up_open(102.0), 0)
+
+    def test_follow_up_capture_of_noise_stays_silent(self):
+        h = FakeHollie('')
+        dispatch_capture(h, b'\x01\x00', None, follow_up=True)
+        self.assertEqual((h.got, h.idled), ([], 1))
+
     def test_calendar_read_failure_is_never_an_empty_calendar(self):
         class Broken:
             def list_range(self, calendar_id, start, days, tz):

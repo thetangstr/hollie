@@ -1,12 +1,17 @@
 """Camera snapshots and a self-restarting microphone stream, addressed by device name."""
 import array
+import logging
 import math
 import subprocess
+from threading import Thread
 import time
+
+log = logging.getLogger('hollie')
 
 BACKOFF = [1, 2, 4, 8, 8]
 MAX_FAILED_STARTS = 5
 HEALTHY_BYTES = 10 * 32000  # 10 s of 16 kHz mono PCM16 resets the failure count
+STALL_S = 5  # ffmpeg sends audio continuously; this long with none means the stream froze
 
 
 class CameraError(RuntimeError):
@@ -36,17 +41,21 @@ def grab_frame(settings, dest, run=subprocess.run):
 
 
 class MicStream:
-    def __init__(self, settings, popen=subprocess.Popen, chunk_bytes=2560, sleep=time.sleep):
+    def __init__(self, settings, popen=subprocess.Popen, chunk_bytes=2560, sleep=time.sleep, stall_s=STALL_S):
         self.settings, self.popen, self.chunk_bytes, self.sleep = settings, popen, chunk_bytes, sleep
-        self.proc = None
+        self.stall_s, self.proc, self.last_data, self.watchdog = stall_s, None, time.monotonic(), None
 
     def command(self):
         return [self.settings.ffmpeg, '-nostdin', '-hide_banner', '-loglevel', 'error', '-f', 'avfoundation',
                 '-i', f':{self.settings.microphone}', '-vn', '-ar', '16000', '-ac', '1', '-f', 's16le', 'pipe:1']
 
     def chunks(self):
+        if self.watchdog is None:
+            self.watchdog = Thread(target=self.watch, name='mic-watchdog', daemon=True)
+            self.watchdog.start()
         failures = 0
         while True:
+            self.last_data = time.monotonic()
             self.proc = self.popen(self.command(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             produced = 0
             try:
@@ -54,6 +63,7 @@ class MicStream:
                     chunk = self.proc.stdout.read(self.chunk_bytes)
                     if len(chunk) < self.chunk_bytes:
                         break
+                    self.last_data = time.monotonic()
                     produced += len(chunk)
                     if produced >= HEALTHY_BYTES:
                         failures = 0
@@ -64,6 +74,15 @@ class MicStream:
             if failures >= MAX_FAILED_STARTS:
                 raise MicError('microphone_unavailable')
             self.sleep(BACKOFF[max(failures, 1) - 1])
+
+    def watch(self):
+        """A frozen capture blocks read() forever (seen after a USB re-plug); kill it so chunks() restarts."""
+        while True:
+            time.sleep(min(1.0, self.stall_s / 4))
+            proc, quiet = self.proc, time.monotonic() - self.last_data
+            if proc is not None and quiet > self.stall_s and proc.poll() is None:
+                log.warning('microphone stalled %.0fs; restarting capture', quiet)
+                proc.kill()
 
     def close(self):
         proc, self.proc = self.proc, None

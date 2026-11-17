@@ -2,6 +2,7 @@ from itertools import islice
 from pathlib import Path
 import subprocess
 import tempfile
+import threading
 import unittest
 
 from hollie_assistant.devices import CameraError, MicError, MicStream, grab_frame, rms
@@ -18,6 +19,26 @@ class FakeProc:
     def terminate(self): self.done = True
     def kill(self): self.done = True
     def wait(self, timeout=None): self.done = True; return 0
+
+
+class StallingProc:
+    """Gives its blocks, then hangs like a frozen ffmpeg: ignores terminate, only kill ends the read."""
+    def __init__(self, blocks):
+        self.blocks = list(blocks)
+        self.stdout = self
+        self.killed = threading.Event()
+    def read(self, n):
+        if self.blocks:
+            return self.blocks.pop(0)
+        self.killed.wait()
+        return b''
+    def poll(self): return 0 if self.killed.is_set() else None
+    def terminate(self): pass
+    def kill(self): self.killed.set()
+    def wait(self, timeout=None):
+        if not self.killed.wait(timeout):
+            raise subprocess.TimeoutExpired('ffmpeg', timeout)
+        return 0
 
 
 class DeviceTests(unittest.TestCase):
@@ -67,6 +88,18 @@ class DeviceTests(unittest.TestCase):
         self.assertEqual([c[:1] for c in out], [b'a', b'b', b'c'])
         self.assertEqual(len(calls), 2)
         self.assertGreaterEqual(sleeps[0], 1)
+
+    def test_mic_restarts_a_stalled_stream(self):
+        stalled = StallingProc([b'a' * 2560])
+        procs = [stalled, FakeProc([b'b' * 2560])]
+        stream = MicStream(self.s, popen=lambda cmd, **kw: procs.pop(0), sleep=lambda s: None, stall_s=0.2)
+        chunks, out = stream.chunks(), []
+        reader = threading.Thread(target=lambda: out.extend(islice(chunks, 2)), daemon=True)
+        reader.start()
+        reader.join(3)
+        stalled.kill()  # never leave the test hanging
+        self.assertEqual([c[:1] for c in out], [b'a', b'b'])
+        self.assertTrue(stalled.killed.is_set())
 
     def test_mic_raises_after_five_failed_starts(self):
         sleeps = []

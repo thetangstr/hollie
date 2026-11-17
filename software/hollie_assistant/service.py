@@ -72,6 +72,7 @@ class Hollie:
         self.conversation, self.last_answer_at = None, None
         self.current_cancel = None
         self.spoke_until = float('-inf')
+        self.follow_up_until = float('-inf')  # end of the no-wake-word window after an answer
         self.fast, self.turn_log = fast, turn_log
         self.last_brain, self.bridge_at = '', None
         self.timer = Timer(path=settings.state_dir/'timer.json')
@@ -142,7 +143,15 @@ class Hollie:
 
     def _calendar(self, text, r, cancel):
         """Read 14 days of the Family calendar (read-only), then let the big brain answer the question from them.
-        If the brain can't (reserve, outage), fall back to reading out today or tomorrow locally."""
+        If the brain can't (reserve, outage), fall back to reading out today or tomorrow locally.
+        The bridge starts first: a stale usage reading runs `agy -p /usage`, which takes seconds."""
+        bridge = self._bridge(text, cancel)
+        try:
+            return self._calendar_answer(text, r, cancel)
+        finally:
+            bridge.join()
+
+    def _calendar_answer(self, text, r, cancel):
         tz = self.settings.timezone
         today = local_day(0, tz)
         events = self.calendar.list_range(self.settings.calendar_id, today, CALENDAR_DAYS, tz)
@@ -162,11 +171,7 @@ class Hollie:
                     "\nAnswer only from these events; if the answer isn't there, say it isn't on the family calendar. "
                     "Do not search the web for this. "
                     f"Question: {text}")
-        bridge = self._bridge(text, cancel)
-        try:
-            reply = self._ask_agy(Route('general', question=question), cancel)
-        finally:
-            bridge.join()
+        reply = self._ask_agy(Route('general', question=question), cancel)
         if cancel.is_set():
             return ''
         if self.last_error:
@@ -223,6 +228,18 @@ class Hollie:
             self.set_state('listening')
         return True
 
+    def follow_up_open(self, now):
+        """After an answer, listen once more without the wake word, until follow_up_listen_s after she stopped
+        talking. Returns the seconds left to wait for speech (and starts listening), or 0."""
+        if self.busy or self.state != 'idle' or now < self.spoke_until + ECHO_TAIL_S:
+            return 0
+        remaining = self.follow_up_until - now
+        self.follow_up_until = float('-inf')  # one capture per window; the next answer opens a new one
+        if remaining <= 0:
+            return 0
+        self.set_state('listening')
+        return remaining
+
     def on_utterance(self, text, heard_at=None, transcribed_at=None, busy_at_wake=False):
         with self.lock:
             if self.busy or busy_at_wake:  # heard while she was working: only a stop counts
@@ -252,6 +269,8 @@ class Hollie:
                     self.tts.speak(reply, cancel)
                 finally:
                     self.spoke_until = self.clock()
+                if not cancel.is_set():
+                    self.follow_up_until = self.spoke_until + self.settings.follow_up_listen_s
                 voice_s = getattr(self.tts, 'last_first_audio_s', None)
             first_sound_s = bridge_s if bridge_s is not None else (
                 None if voice_s is None else round(answer_s+voice_s, 2))
@@ -336,7 +355,7 @@ def _chime(path):
         pass
 
 
-def dispatch_capture(hollie, pcm, hearing, heard_at=None, early_only=False, busy_at_wake=False):
+def dispatch_capture(hollie, pcm, hearing, heard_at=None, early_only=False, busy_at_wake=False, follow_up=False):
     """Transcribe one post-wake capture, optionally keep it (test mode), and hand the text to Hollie."""
     try:
         text = hollie.stt.transcribe(pcm[:256000])
@@ -349,8 +368,8 @@ def dispatch_capture(hollie, pcm, hearing, heard_at=None, early_only=False, busy
             hearing.record(pcm[:256000], text, route(text).kind)
         except OSError as exc:
             log.warning('hearing log failed error=%s', type(exc).__name__)
-    if early_only and route(text).kind == 'empty':
-        hollie.cancel_idle()  # only the chime was heard: stay quiet
+    if (early_only or follow_up) and route(text).kind == 'empty':
+        hollie.cancel_idle()  # only the chime, or only noise in a follow-up window: stay quiet
         return
     hollie.on_utterance(text, heard_at, time.monotonic(), busy_at_wake=busy_at_wake)
 
@@ -439,14 +458,17 @@ def run_forever(settings):
     log.info('started wake=%s hearing_log=%s vad=%s', ','.join(settings.wake_names), 'on' if hearing else 'off',
              'silero' if vad else 'loudness')
 
-    def new_collector():
+    def new_collector(wait_s=None):
+        # after the wake chime: ignore the chime, wait 4 s for speech. Follow-up: no chime, wait out the window
+        extra = {} if wait_s is None else {'no_speech_s': wait_s, 'max_s': wait_s + 8.0}
+        ignore_s = CHIME_IGNORE_S if wait_s is None else 0.0
         if vad is None:
-            return UtteranceCollector(ignore_s=CHIME_IGNORE_S)
+            return UtteranceCollector(ignore_s=ignore_s, **extra)
         vad.reset()
-        return UtteranceCollector(is_speech=vad.is_speech, silence_s=VAD_SILENCE_S, ignore_s=CHIME_IGNORE_S)
+        return UtteranceCollector(is_speech=vad.is_speech, silence_s=VAD_SILENCE_S, ignore_s=ignore_s, **extra)
 
     while True:
-        collector, last_detection, busy_at_wake = None, float('-inf'), False
+        collector, last_detection, busy_at_wake, follow_up = None, float('-inf'), False, False
         try:
             for chunk in mic.chunks():
                 if announced_mic_loss:
@@ -459,11 +481,14 @@ def run_forever(settings):
                     log.info('mic peak_rms=%d', level)
                 if collector is not None:
                     if collector.feed(chunk):
-                        _chime(CHIME_END)
-                        log.info('capture seconds=%.1f voiced=%s', collector.total/32000, collector.voiced)
+                        if collector.voiced or not follow_up:  # a follow-up window that heard nothing ends quietly
+                            _chime(CHIME_END)
+                        log.info('capture seconds=%.1f voiced=%s follow_up=%s', collector.total/32000,
+                                 collector.voiced, follow_up)
                         if collector.voiced:
                             Thread(target=dispatch_capture, args=(hollie, collector.pcm, hearing, time.monotonic(),
-                                                                  collector.early_only, busy_at_wake), daemon=True).start()
+                                                                  collector.early_only, busy_at_wake, follow_up),
+                                   daemon=True).start()
                         else:
                             hollie.cancel_idle()
                         collector = None
@@ -475,11 +500,17 @@ def run_forever(settings):
                     last_detection = time.monotonic()
                     log.info('wake name=%s state=%s', name, hollie.state)
                     if hollie.on_detection():
-                        busy_at_wake = hollie.busy  # a capture that starts mid-turn may only stop it
+                        busy_at_wake, follow_up = hollie.busy, False  # a capture that starts mid-turn may only stop it
                         _chime(CHIME_START)
                         collector = new_collector()
                     else:
                         log.info('wake ignored')
+                elif not name:
+                    wait_s = hollie.follow_up_open(time.monotonic())
+                    if wait_s:
+                        log.info('follow-up listening s=%.1f', wait_s)
+                        busy_at_wake, follow_up = False, True
+                        collector = new_collector(wait_s)
         except MicError:
             log.warning('microphone unavailable')
             hollie.set_state('error')
