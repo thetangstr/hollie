@@ -53,7 +53,7 @@ pywebrtc-audio, PortAudio (Homebrew), openWakeWord over Wyoming (existing servic
 
 **Files:**
 - Create: `software/hollie_pipecat/__init__.py`, `software/hollie_pipecat/requirements.txt`, `software/deploy/pipecat_venv.sh`
-- Test: `software/tests/pipecat/test_imports.py`
+- Test: `software/tests/hp_tests/test_imports.py`
 
 **Interfaces:**
 - Produces: importable package `hollie_pipecat`; requirements file pinning `pipecat-ai[local,local-smart-turn,mlx-whisper,kokoro,openai,silero]==1.15.0` and `pywebrtc-audio` (exact version).
@@ -69,7 +69,7 @@ pywebrtc-audio, PortAudio (Homebrew), openWakeWord over Wyoming (existing servic
 
 **Files:**
 - Create: `software/hollie_pipecat/settings.py`
-- Test: `software/tests/pipecat/test_settings.py`
+- Test: `software/tests/hp_tests/test_settings.py`
 
 **Interfaces:**
 - Consumes: `hollie_assistant.service_config.ServiceSettings.load(path)`.
@@ -84,7 +84,7 @@ pywebrtc-audio, PortAudio (Homebrew), openWakeWord over Wyoming (existing servic
 
 **Files:**
 - Create: `software/hollie_pipecat/wake_gate.py`
-- Test: `software/tests/pipecat/test_wake_gate.py`
+- Test: `software/tests/hp_tests/test_wake_gate.py`
 
 **Interfaces:**
 - Consumes: `hollie_assistant.listen.WakeClient(names, port)` with `.feed(chunk) -> name|None` (wrapped behind a `detect(chunk: bytes) -> bool` callable so tests inject a fake); Pipecat `FrameProcessor`, `InputAudioRawFrame`, `BotStartedSpeakingFrame`, `BotStoppedSpeakingFrame`, `InterruptionTaskFrame`.
@@ -103,7 +103,7 @@ pywebrtc-audio, PortAudio (Homebrew), openWakeWord over Wyoming (existing servic
 
 **Files:**
 - Create: `software/hollie_pipecat/echo.py`
-- Test: `software/tests/pipecat/test_echo.py`
+- Test: `software/tests/hp_tests/test_echo.py`
 
 **Interfaces:**
 - Produces: `SpeakerTap(FrameProcessor)` (placed right before transport output; copies every `OutputAudioRawFrame` and the chime, resampled to 16 kHz mono, into a shared `Reference` ring buffer); `Reference(capacity_s=2.0)` with `write(pcm: bytes, at: float)` and `read(n: int, at: float) -> bytes` (silence when empty); `EchoCanceller(BaseAudioFilter)` built with a `Reference`, processing 10 ms frames through `pywebrtc_audio` with AEC + noise suppression, `delay_ms` configurable (default from Task 12 measurement).
@@ -117,7 +117,7 @@ pywebrtc-audio, PortAudio (Homebrew), openWakeWord over Wyoming (existing servic
 
 **Files:**
 - Create: `software/hollie_pipecat/turns.py`
-- Test: `software/tests/pipecat/test_turns.py`
+- Test: `software/tests/hp_tests/test_turns.py`
 
 **Interfaces:**
 - Consumes: `PipecatSettings` (Task 1); Pipecat `SileroVADAnalyzer(params=VADParams(stop_secs=...))`, `LocalSmartTurnAnalyzerV3`, `TurnAnalyzerUserTurnStopStrategy`, `UserTurnStrategies`, `BaseUserTurnStartStrategy`.
@@ -136,7 +136,7 @@ pywebrtc-audio, PortAudio (Homebrew), openWakeWord over Wyoming (existing servic
 
 **Files:**
 - Create: `software/hollie_pipecat/stt.py`, `software/tools/stt_bench.py`
-- Test: `software/tests/pipecat/test_stt.py`
+- Test: `software/tests/hp_tests/test_stt.py`
 
 **Interfaces:**
 - Produces: `make_stt(settings) -> STTService`; transcription frames carry `language` ('en' or 'zh') and, where the backend provides them, `no_speech_prob` and `avg_logprob` in the frame's result metadata, read by `stt_confidence(frame) -> (no_speech_prob|None, avg_logprob|None)`.
@@ -151,7 +151,7 @@ pywebrtc-audio, PortAudio (Homebrew), openWakeWord over Wyoming (existing servic
 
 **Files:**
 - Create: `software/hollie_pipecat/directed.py`
-- Test: `software/tests/pipecat/test_directed.py`
+- Test: `software/tests/hp_tests/test_directed.py`
 
 **Interfaces:**
 - Consumes: `stt_confidence` (Task 5); `WakeGate.follow_up` (Task 2); `hollie_assistant.service.STT_NOISE`; the Studio endpoint (`fast_brain_url`, token) for one classification call.
@@ -165,7 +165,7 @@ pywebrtc-audio, PortAudio (Homebrew), openWakeWord over Wyoming (existing servic
 
 **Files:**
 - Create: `software/hollie_pipecat/brain.py`, `software/hollie_pipecat/tools.py`
-- Test: `software/tests/pipecat/test_brain_prompt.py`, `software/tests/pipecat/test_tools.py`
+- Test: `software/tests/hp_tests/test_brain_prompt.py`, `software/tests/hp_tests/test_tools.py`
 
 **Interfaces:**
 - Consumes: `persona.ABOUT`; `house.House` (`ready`, `tool()`, `act(args, woken)`), `house.blocked`; `calendar.CalendarService.list_range(calendar_id, day, days, tz)`; `calendar_speech.calendar_lines(events, tz)`.
@@ -182,7 +182,7 @@ pywebrtc-audio, PortAudio (Homebrew), openWakeWord over Wyoming (existing servic
 
 **Files:**
 - Create: `software/hollie_pipecat/slow.py`
-- Test: `software/tests/pipecat/test_slow.py`
+- Test: `software/tests/hp_tests/test_slow.py`
 
 **Interfaces:**
 - Consumes: `hollie_assistant.brain.Brain.ask(question, frame, conversation, cancel)`, `UsageGate.allows()`, `devices.grab_frame(settings, dest)`, `CameraError`; Pipecat `FunctionCallParams`, `llm.register_function(name, handler, cancel_on_interruption=True)`.
@@ -195,7 +195,7 @@ pywebrtc-audio, PortAudio (Homebrew), openWakeWord over Wyoming (existing servic
 
 **Files:**
 - Create: `software/hollie_pipecat/guards.py`
-- Test: `software/tests/pipecat/test_guards.py`
+- Test: `software/tests/hp_tests/test_guards.py`
 
 **Interfaces:**
 - Consumes: `hollie_assistant.router.route(text)`, `Timer.handle(text)`, `PHRASES`, `service.CLAIM`; Pipecat `LLMContext`.
@@ -208,7 +208,7 @@ pywebrtc-audio, PortAudio (Homebrew), openWakeWord over Wyoming (existing servic
 
 **Files:**
 - Create: `software/hollie_pipecat/voice.py`
-- Test: `software/tests/pipecat/test_voice.py`
+- Test: `software/tests/hp_tests/test_voice.py`
 
 **Interfaces:**
 - Produces: `lang_of(sentence) -> 'zh'|'en'` (zh when ≥ 30% of letters are CJK); `BilingualTTS(TTSService)` wrapping two `KokoroTTSService` instances (`voice_en`, `voice_zh` from settings; Kokoro's Mandarin voices if `kokoro_onnx` speaks them on the M1, else `PiperTTSService` with a zh voice, ledgered) and routing each sentence by `lang_of`; `prerender(tts, lines) -> dict[str, bytes]` used at start for bridge lines, "Yes?", chime-adjacent phrases.
@@ -220,7 +220,7 @@ pywebrtc-audio, PortAudio (Homebrew), openWakeWord over Wyoming (existing servic
 
 **Files:**
 - Create: `software/hollie_pipecat/turnlog.py`
-- Test: `software/tests/pipecat/test_turnlog.py`
+- Test: `software/tests/hp_tests/test_turnlog.py`
 
 **Interfaces:**
 - Consumes: `hollie_assistant.hearing.HearingLog(directory, keep)`; `settings.debug_hearing`, `state/record-only`.
@@ -233,7 +233,7 @@ pywebrtc-audio, PortAudio (Homebrew), openWakeWord over Wyoming (existing servic
 
 **Files:**
 - Create: `software/hollie_pipecat/bot.py`, `software/deploy/com.hollie.pipecat.plist`, `software/deploy/deploy_pipecat.sh`
-- Test: `software/tests/pipecat/test_bot.py`
+- Test: `software/tests/hp_tests/test_bot.py`
 
 **Interfaces:**
 - Consumes: everything above; `LocalAudioTransport(LocalAudioTransportParams(audio_in_filter=EchoCanceller, ...))`; `OpenAILLMService(base_url=<Studio proxy>/v1, api_key=<fast_brain_token>, model=<Studio model id>)`.
@@ -249,7 +249,7 @@ pywebrtc-audio, PortAudio (Homebrew), openWakeWord over Wyoming (existing servic
 **Files:**
 - Create: `software/tools/replay_eval.py`, `software/tools/label_clips.py`
 - Modify: `software/tools/brain_eval.py`, `software/tools/brain_eval_cases.jsonl` (generic cases only; household-specific ones in `software/tools/local/`)
-- Test: `software/tests/pipecat/test_replay_eval.py`
+- Test: `software/tests/hp_tests/test_replay_eval.py`
 
 **Interfaces:**
 - Consumes: Tasks 2–6 processors run offline on WAV files (mic WAV plus optional speaker-reference WAV).
