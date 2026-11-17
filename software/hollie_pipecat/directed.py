@@ -66,6 +66,7 @@ class DirectedGate(FrameProcessor):
         super().__init__(**kwargs)
         self.follow_up, self.classify, self.last_exchange = follow_up, classify, last_exchange
         self.last_verdict = None
+        self.on_verdict = None  # optional (verdict, text) callback: the turn log records silenced and asked turns
 
     async def process_frame(self, frame, direction):
         await super().process_frame(frame, direction)
@@ -76,6 +77,8 @@ class DirectedGate(FrameProcessor):
         follow_up = self.follow_up()
         verdict = await asyncio.to_thread(judge, frame.text, follow_up, nsp, alp, self.last_exchange(), self.classify)
         self.last_verdict = verdict
+        if self.on_verdict is not None:
+            self.on_verdict(verdict, frame.text)
         if verdict == 'answer':
             await self.push_frame(frame, direction)
         elif verdict == 'ask':

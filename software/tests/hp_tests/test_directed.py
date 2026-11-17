@@ -58,6 +58,13 @@ class GateTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any(isinstance(f, TranscriptionFrame) for f in down))
         self.assertEqual(gate.last_verdict, 'silent')
 
+    async def test_verdict_reported(self):
+        seen = []
+        gate = DirectedGate(follow_up=lambda: True, classify=lambda t, p: False, last_exchange=lambda: None)
+        gate.on_verdict = lambda verdict, text: seen.append((verdict, text))
+        await run_test(gate, frames_to_send=[TranscriptionFrame('Bye-bye.', '', '')])
+        self.assertEqual(seen, [('silent', 'Bye-bye.')])
+
     async def test_fragment_gets_yes(self):
         gate = DirectedGate(follow_up=lambda: False, classify=never, last_exchange=lambda: None)
         down, _ = await run_test(gate, frames_to_send=[TranscriptionFrame('Um...', '', '')])

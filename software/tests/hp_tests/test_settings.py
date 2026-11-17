@@ -29,6 +29,11 @@ class SettingsTests(unittest.TestCase):
         with self.assertRaises(ConfigError):
             PipecatSettings.load(write({'pipecat': {'turn_cap_s': 5}}))
 
+    def test_aec_delay_range(self):
+        self.assertEqual(PipecatSettings.load(write({})).aec_delay_ms, 0)
+        with self.assertRaises(ConfigError):
+            PipecatSettings.load(write({'pipecat': {'aec_delay_ms': 900}}))
+
     def test_unknown_pipecat_key(self):
         with self.assertRaises(ConfigError):
             PipecatSettings.load(write({'pipecat': {'nope': 1}}))

@@ -16,6 +16,7 @@ class PipecatSettings:
     stt_model: str = 'mlx-community/whisper-large-v3-turbo-q4'  # chosen by measurement in Task 5
     voice_en: str = ''              # empty: the base voice
     voice_zh: str = 'zf_xiaobei'
+    aec_delay_ms: int = 0           # speaker-to-mic delay hint for echo cancellation, measured on the M1
 
     def __post_init__(self):
         self.voice_en = self.voice_en or self.base.voice
@@ -25,6 +26,7 @@ class PipecatSettings:
         if not 1 <= self.turn_fallback_s <= 10: raise ConfigError('pipecat.turn_fallback_s must be 1..10.')
         if not 10 <= self.turn_cap_s <= 120: raise ConfigError('pipecat.turn_cap_s must be 10..120.')
         if not self.stt_model: raise ConfigError('pipecat.stt_model must be set.')
+        if not 0 <= self.aec_delay_ms <= 500: raise ConfigError('pipecat.aec_delay_ms must be 0..500.')
         return self
 
     @classmethod
