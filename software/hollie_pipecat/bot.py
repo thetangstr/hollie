@@ -138,17 +138,9 @@ def keep_warm(ping, sleep=time.sleep, every_s=240, running=lambda: True):
             log.info('keep-warm failed: %s', type(exc).__name__)
 
 
-def _chime():
-    """The wake chime as 16 kHz mono PCM (macOS Tink, as today's service plays)."""
-    out = subprocess.run(['/opt/homebrew/bin/ffmpeg', '-v', 'quiet', '-i', CHIME,
-                          '-f', 's16le', '-ac', '1', '-ar', '16000', '-'], capture_output=True, timeout=10)
-    return out.stdout
-
-
-def play_chime(reference, pcm, popen=subprocess.Popen):
-    """The wake chime, played beside the pipeline (not as Hollie's speech) and written to the echo reference so
-    the canceller removes it from the microphone."""
-    reference.write(pcm)
+def play_chime(popen=subprocess.Popen):
+    """The wake chime, played beside the pipeline (not as Hollie's speech). It is not put in the echo reference:
+    afplay starts a little late, and the misaligned canceller then suppressed the first words of the question."""
     popen(['/usr/bin/afplay', CHIME], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -209,7 +201,6 @@ async def run(settings):  # pragma: no cover - the live service; parts are teste
         audio_in_filter=Pulse(EchoCanceller(reference, settings.aec_delay_ms), watchdog),
         input_device_index=_input_device(b.microphone)))
 
-    chime = _chime()
     debug = lambda: b.debug_hearing or (b.state_dir/'record-only').exists()  # noqa: E731
     recorder = SessionRecorder(b.hearing_dir/'sessions', enabled=debug)
     plain_write = reference.write
@@ -221,7 +212,7 @@ async def run(settings):  # pragma: no cover - the live service; parts are teste
 
     def wake():
         recorder.event('wake')
-        play_chime(reference, chime)
+        play_chime()
     wake = WakeClient(b.wake_names)
     gate = WakeGate(lambda chunk: wake.feed(chunk) is not None, follow_up_s=b.follow_up_listen_s,
                     turn_cap_s=settings.turn_cap_s, on_wake=wake)

@@ -103,9 +103,9 @@ class WatchdogStartTests(unittest.TestCase):
 
 
 class ChimeTests(unittest.TestCase):
-    def test_chime_goes_to_the_echo_reference_and_afplay(self):
-        from hollie_pipecat.echo import Reference
-        ref, ran = Reference(), []
-        bot.play_chime(ref, b'\x01\x00' * 100, popen=lambda argv, **kw: ran.append(argv))
-        self.assertEqual(len(ref.buffer), 200)
+    def test_chime_is_played_but_not_cancelled(self):
+        # Written to the echo reference, the chime was misaligned with afplay's real start and the canceller then
+        # suppressed the first words of the question (measured 2026-11-17). Silero doesn't take a chime for speech.
+        ran = []
+        bot.play_chime(popen=lambda argv, **kw: ran.append(argv))
         self.assertEqual(ran, [['/usr/bin/afplay', bot.CHIME]])
