@@ -42,10 +42,22 @@ ssh -o BatchMode=yes "$HOST" '
     launchctl bootout gui/$(id -u)/com.smart-home.openwakeword 2>/dev/null || true; sleep 1
     launchctl bootstrap gui/$(id -u) $P
   fi
-  # the room-trained model is all-or-nothing: 0.9 keeps 96% of real-room wakes and cuts near-miss triggers
+  # 0.7: the owner real voice scored 0.69-0.89 with this model (2026-11-16); 0.37 false wakes/h on 10.7 h of
+  # background audio (0.19/h at 0.9). Set or changed in place; the service restarts only when it changes.
   P=~/Library/LaunchAgents/com.smart-home.openwakeword.plist
-  if ! plutil -p $P | grep -q -- --threshold; then
-    /usr/libexec/PlistBuddy -c "Add :ProgramArguments: string --threshold" -c "Add :ProgramArguments: string 0.9" $P
+  if /usr/bin/python3 - "$P" 0.7 <<PY
+import plistlib, sys
+path, t = sys.argv[1], sys.argv[2]
+d = plistlib.load(open(path, "rb")); a = d["ProgramArguments"]
+if "--threshold" in a:
+    i = a.index("--threshold")
+    if a[i+1] == t: sys.exit(1)
+    a[i+1] = t
+else:
+    a += ["--threshold", t]
+plistlib.dump(d, open(path, "wb"))
+PY
+  then
     launchctl bootout gui/$(id -u)/com.smart-home.openwakeword 2>/dev/null || true; sleep 1
     launchctl bootstrap gui/$(id -u) $P
   fi'
