@@ -6,11 +6,15 @@ States: idle (dropping audio), listening (woken), speaking (Hollie talking), fol
 addressed to her by name.
 """
 from collections import deque
+import logging
 import time
 
 from pipecat.frames.frames import (BotStartedSpeakingFrame, BotStoppedSpeakingFrame, InputAudioRawFrame,
                                    OutputAudioRawFrame, UserStartedSpeakingFrame, UserStoppedSpeakingFrame)
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+
+
+log = logging.getLogger('hollie_pipecat')
 
 
 class WakeGate(FrameProcessor):
@@ -21,6 +25,7 @@ class WakeGate(FrameProcessor):
         self.follow_up_s, self.echo_tail_s, self.pre_roll_s = follow_up_s, echo_tail_s, pre_roll_s
         self.chime, self.chime_rate, self.turn_cap_s = chime, chime_rate, turn_cap_s
         self.turn_started = 0.0
+        self.listen_requested = False
         self.state, self.follow_up, self.user_speaking = 'idle', False, False
         self.window_ends = 0.0
         self.pre_roll = deque()  # (duration_s, frame) heard while idle, so speech right after the wake isn't lost
@@ -41,6 +46,10 @@ class WakeGate(FrameProcessor):
             self._expire()
         await self.push_frame(frame, direction)
 
+    def request_listen(self):
+        """Listen as if the wake word was heard (state/listen.request, used by recording sessions and checks)."""
+        self.listen_requested = True
+
     def _open_window(self):
         self.follow_up = True  # until the next wake word, nothing she hears was addressed to her by name
         if self.follow_up_s > 0:
@@ -54,7 +63,8 @@ class WakeGate(FrameProcessor):
 
     async def _audio(self, frame, direction):
         self._expire()
-        woke = self.detect(frame.audio)
+        woke = self.detect(frame.audio) or self.listen_requested
+        self.listen_requested = False
         if self.state == 'idle':
             self._remember(frame)
         if woke:
@@ -73,6 +83,7 @@ class WakeGate(FrameProcessor):
             self.pre_roll.popleft()
 
     async def _wake(self, frame, direction):
+        log.info('wake state=%s', self.state)
         if self.state == 'speaking':
             await self.broadcast_interruption()
         was_idle = self.state == 'idle'

@@ -25,6 +25,13 @@ class Upstream(BaseHTTPRequestHandler):
             time.sleep(1.5)
         if Upstream.mode == 'error':
             self.send_response(500); self.end_headers(); return
+        if body.get('stream'):
+            self.send_response(200); self.send_header('Content-Type', 'text/event-stream'); self.end_headers()
+            for word in ('Can', 'berra.'):
+                chunk = {'choices': [{'delta': {'content': word}}]}
+                self.wfile.write(f'data: {json.dumps(chunk)}\n\n'.encode()); self.wfile.flush()
+                time.sleep(0.5)
+            self.wfile.write(b'data: [DONE]\n\n'); return
         out = json.dumps({'choices': [{'message': {'role': 'assistant', 'content': 'Canberra.'}}]}).encode()
         self.send_response(200); self.send_header('Content-Length', str(len(out))); self.end_headers(); self.wfile.write(out)
 
@@ -71,6 +78,19 @@ class ProxyTests(unittest.TestCase):
         self.assertEqual(r['choices'][0]['message']['content'], 'Canberra.')
         path, body, auth = Upstream.seen[0]
         self.assertEqual((path, body['model'], body['max_tokens'], auth), ('/v1/chat/completions', 'default_model', 256, None))
+
+    def test_streams_as_it_arrives(self):  # Pipecat's OpenAI client streams; the first words must not wait
+        t0 = time.monotonic()
+        r = self.post({'stream': True, 'max_tokens': 5000, 'messages': [{'role': 'user', 'content': 'hi'}]})
+        self.assertEqual(r.headers['Content-Type'], 'text/event-stream')
+        first = r.readline()
+        self.assertLess(time.monotonic() - t0, 0.45)  # before the upstream's second word (0.5 s later)
+        self.assertIn(b'Can', first)
+        rest = r.read()
+        self.assertIn(b'berra.', rest)
+        self.assertIn(b'[DONE]', rest)
+        body = Upstream.seen[0][1]
+        self.assertEqual((body['stream'], body['model'], body['max_tokens']), (True, 'default_model', 256))
 
     def test_rejects_huge_bodies(self):
         with self.assertRaises(HTTPError) as e:

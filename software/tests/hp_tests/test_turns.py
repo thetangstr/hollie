@@ -1,6 +1,7 @@
 import unittest
 
-from pipecat.frames.frames import BotStartedSpeakingFrame, BotStoppedSpeakingFrame, TranscriptionFrame
+from pipecat.frames.frames import (BotStartedSpeakingFrame, BotStoppedSpeakingFrame, TranscriptionFrame,
+                                   VADUserStartedSpeakingFrame)
 
 from hollie_assistant.service_config import ServiceSettings
 from hollie_pipecat.settings import PipecatSettings
@@ -45,9 +46,18 @@ class StrategyTests(unittest.IsolatedAsyncioTestCase):
         started, _ = await self.run_frames([BotStartedSpeakingFrame(), said('stop')])
         self.assertEqual(len(started), 1)
 
-    async def test_speech_while_bot_silent_starts_turn(self):
-        started, _ = await self.run_frames([BotStartedSpeakingFrame(), BotStoppedSpeakingFrame(), said('Whales.')])
+    async def test_speech_while_bot_silent_starts_turn_at_vad(self):  # before any transcript: no words lost
+        started, _ = await self.run_frames([BotStartedSpeakingFrame(), BotStoppedSpeakingFrame(),
+                                            VADUserStartedSpeakingFrame()])
         self.assertEqual(len(started), 1)
+
+    async def test_vad_during_bot_speech_does_not_start_turn(self):
+        started, _ = await self.run_frames([BotStartedSpeakingFrame(), VADUserStartedSpeakingFrame()])
+        self.assertEqual(started, [])
+
+    async def test_transcript_while_bot_silent_adds_no_second_start(self):
+        started, resets = await self.run_frames([said('Whales.')])
+        self.assertEqual((started, resets), ([], []))
 
 
 class StrategyValueTests(unittest.TestCase):

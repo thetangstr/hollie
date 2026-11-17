@@ -88,3 +88,15 @@ class ToolSchemaTests(unittest.TestCase):
         schema = bot.to_tools_schema(TOOLS)
         self.assertEqual([f.name for f in schema.standard_tools], ['get_calendar', 'look', 'ask_big_brain'])
         self.assertEqual(schema.standard_tools[0].required, ['start'])
+
+
+class WatchdogStartTests(unittest.TestCase):
+    def test_no_audio_ever_also_restarts(self):
+        clock, exits = FakeClock(), []
+        w = bot.Watchdog(clock=clock, device_id=lambda: 7, exit=exits.append, stall_s=5, start_grace_s=20)
+        clock.now = 19
+        w.check()
+        self.assertEqual(exits, [])
+        clock.now = 21
+        w.check()
+        self.assertEqual(exits, [75])

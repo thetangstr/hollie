@@ -76,15 +76,19 @@ class Watchdog:
     """No microphone audio for stall_s, or a different default speaker: exit so launchd restarts us cleanly (the
     PortAudio streams are reopened on the new devices)."""
 
-    def __init__(self, clock=time.monotonic, device_id=lambda: None, exit=os._exit, stall_s=5):
+    def __init__(self, clock=time.monotonic, device_id=lambda: None, exit=os._exit, stall_s=5, start_grace_s=20):
         self.clock, self.device_id, self.exit, self.stall_s = clock, device_id, exit, stall_s
         self.last_audio, self.device = None, device_id()
+        self.started, self.start_grace_s = clock(), start_grace_s
 
     def heard(self):
         self.last_audio = self.clock()
 
     def check(self):
-        if self.last_audio is not None and self.clock() - self.last_audio > self.stall_s:
+        if self.last_audio is None and self.clock() - self.started > self.start_grace_s:
+            log.warning('watchdog: the microphone never started, restarting')
+            self.exit(EXIT_RESTART)
+        elif self.last_audio is not None and self.clock() - self.last_audio > self.stall_s:
             log.warning('watchdog: no microphone audio for %.1f s, restarting', self.clock() - self.last_audio)
             self.exit(EXIT_RESTART)
         elif self.device_id() != self.device:
@@ -95,8 +99,9 @@ class Watchdog:
 class Pulse(BaseAudioFilter):
     """The transport's input filter: tells the watchdog audio is arriving, then runs the echo canceller."""
 
-    def __init__(self, inner, watchdog):
-        self.inner, self.watchdog = inner, watchdog
+    def __init__(self, inner, watchdog, every_s=60):
+        self.inner, self.watchdog, self.every_s = inner, watchdog, every_s
+        self.peak, self.chunks, self.next_log = 0, 0, time.monotonic() + 10
 
     async def start(self, sample_rate):
         await self.inner.start(sample_rate)
@@ -109,6 +114,13 @@ class Pulse(BaseAudioFilter):
 
     async def filter(self, audio):
         self.watchdog.heard()
+        self.chunks += 1
+        if audio:
+            import numpy as np
+            self.peak = max(self.peak, int(np.sqrt(np.mean(np.frombuffer(audio, np.int16).astype(np.float64) ** 2))))
+        if time.monotonic() >= self.next_log:  # like the old service's "mic peak_rms" line: proof the mic is alive
+            log.info('mic peak_rms=%d chunks=%d', self.peak, self.chunks)
+            self.peak, self.chunks, self.next_log = 0, 0, time.monotonic() + self.every_s
         return await self.inner.filter(audio)
 
 
@@ -258,6 +270,11 @@ async def run(settings):  # pragma: no cover - the live service; parts are teste
         while True:
             await asyncio.sleep(0.5)
             watchdog.check()
+            try:
+                b.listen_request.unlink()  # a recording session or a check asked her to listen
+                gate.request_listen()
+            except FileNotFoundError:
+                pass
             due = timer.due_message()
             if due:
                 await task.queue_frames([TTSSpeakFrame(due)])
@@ -274,6 +291,10 @@ def main():  # pragma: no cover
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
     settings = PipecatSettings.load(Path(sys.argv[1]) if len(sys.argv) > 1 else Path.home()/'hollie-assistant/config.json',
                                     Path.home()/'hollie-pipecat/pipecat.json')
+    from loguru import logger
+    logger.remove()  # Pipecat's DEBUG lines include what people said: only in test sessions
+    debug = settings.base.debug_hearing or (settings.base.state_dir/'record-only').exists()
+    logger.add(sys.stderr, level='DEBUG' if debug else 'INFO')
     asyncio.run(run(settings))
 
 

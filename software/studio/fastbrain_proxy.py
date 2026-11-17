@@ -44,14 +44,24 @@ def make_handler(token, upstream):
                 body = json.loads(self.rfile.read(length))
                 body['model'] = 'default_model'
                 body['max_tokens'] = min(int(body.get('max_tokens') or MAX_TOKENS), MAX_TOKENS)
-                body.pop('stream', None)
+                stream = body.pop('stream', None) is True
+                if stream:  # Pipecat's OpenAI client streams: pass the events on as they arrive
+                    body['stream'] = True
             except (ValueError, TypeError, AttributeError):
                 return self._reply(400)
             request = Request(upstream+'/v1/chat/completions', data=json.dumps(body).encode(),
                               headers={'Content-Type': 'application/json'})
             try:
                 with urlopen(request, timeout=30) as r:
-                    return self._reply(200, r.read())
+                    if not stream:
+                        return self._reply(200, r.read())
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'text/event-stream')
+                    self.end_headers()  # HTTP/1.0: the end of the stream is the end of the connection
+                    while line := r.readline():
+                        self.wfile.write(line)
+                        self.wfile.flush()
+                    return
             except HTTPError as e:
                 return self._reply(e.code)
             except (URLError, OSError):

@@ -1,12 +1,13 @@
-"""Turn taking: when Hollie is speaking, only a stop word starts a turn (and interrupts her); otherwise any
-transcribed speech does. The end of a turn is decided by Smart Turn v3 on short VAD silences, with a silence fallback.
+"""Turn taking: when Hollie is silent, a turn starts when the VAD hears speech (Pipecat's usual path, so no words
+are lost); while she is speaking, only a transcribed stop word starts one (and interrupts her). The end of a turn is decided by Smart Turn v3 on short VAD silences, with a silence fallback.
 The wake word interrupts her too, through the wake gate."""
 import re
 
 from pipecat.audio.turn.smart_turn.base_smart_turn import SmartTurnParams
 from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
 from pipecat.audio.vad.vad_analyzer import VADParams
-from pipecat.frames.frames import BotStartedSpeakingFrame, BotStoppedSpeakingFrame, TranscriptionFrame
+from pipecat.frames.frames import (BotStartedSpeakingFrame, BotStoppedSpeakingFrame, TranscriptionFrame,
+                                   VADUserStartedSpeakingFrame)
 from pipecat.turns.user_start.base_user_turn_start_strategy import BaseUserTurnStartStrategy
 from pipecat.turns.user_stop.turn_analyzer_user_turn_stop_strategy import TurnAnalyzerUserTurnStopStrategy
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
@@ -36,8 +37,10 @@ class StopWordStartStrategy(BaseUserTurnStartStrategy):
             self._bot_speaking = True
         elif isinstance(frame, BotStoppedSpeakingFrame):
             self._bot_speaking = False
-        elif isinstance(frame, TranscriptionFrame) and frame.text.strip():
-            if not self._bot_speaking or is_stop(frame.text):
+        elif isinstance(frame, VADUserStartedSpeakingFrame) and not self._bot_speaking:
+            await self.report_user_turn_started()
+        elif isinstance(frame, TranscriptionFrame) and frame.text.strip() and self._bot_speaking:
+            if is_stop(frame.text):
                 await self.report_user_turn_started()
             else:
                 await self.trigger_reset_aggregation()  # TV or chatter over her voice: forget it

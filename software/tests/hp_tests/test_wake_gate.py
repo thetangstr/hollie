@@ -139,3 +139,12 @@ class WakeGateTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(gate.follow_up)
         await send(p, audio(1, start=5.0))  # "Hey Hollie" again
         self.assertFalse(gate.follow_up)
+
+    async def test_listen_request_acts_like_the_wake_word(self):  # record-only sessions and checks use it
+        s = Script()
+        gate, p = setup(s)
+        gate.request_listen()
+        down, _ = await send(p, audio(3, start=1.0))
+        self.assertEqual(times(down), [1.0, 1.02, 1.04])
+        self.assertEqual(gate.state, 'listening')
+        self.assertFalse(gate.follow_up)
