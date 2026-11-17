@@ -399,6 +399,10 @@ class Hollie:
             if self.current_cancel:
                 self.current_cancel.set()
 
+    def record_only(self):
+        """Wake-word sample sessions: while state/record-only exists, captures are kept but never answered."""
+        return (self.settings.state_dir/'record-only').exists()
+
     def check_listen_request(self):
         """Test hook: `hollie listen` starts a capture as if the wake word had been heard."""
         path = self.settings.listen_request
@@ -442,6 +446,9 @@ def dispatch_capture(hollie, pcm, hearing, heard_at=None, early_only=False, busy
             hearing.record(pcm[:256000], text, route(text).kind)
         except OSError as exc:
             log.warning('hearing log failed error=%s', type(exc).__name__)
+    if getattr(hollie, 'record_only', lambda: False)():  # collecting wake-word samples: keep, never answer
+        hollie.cancel_idle()
+        return
     if (early_only or follow_up) and route(text).kind == 'empty':
         hollie.cancel_idle()  # only the chime, or only noise in a follow-up window: stay quiet
         return

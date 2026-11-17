@@ -582,6 +582,22 @@ class FastBrainServiceTests(ServiceBase):
         self.assertIsNone(brain.calls[0][1])
         self.assertNotEqual(h.last_route, 'vision')
 
+    def test_record_only_mode_keeps_the_capture_and_answers_nothing(self):
+        class Rec(FakeHollie):
+            def record_only(self): return True
+        h, kept = Rec('Hey Hollie'), []
+        class Hearing:
+            def record(self, pcm, text, kind): kept.append(text)
+        dispatch_capture(h, b'\x01\x00', Hearing())
+        self.assertEqual((kept, h.got, h.idled), (['Hey Hollie'], [], 1))
+
+    def test_record_only_is_a_file_in_the_state_folder(self):
+        h = self.make()
+        self.assertFalse(h.record_only())
+        self.s.state_dir.mkdir(parents=True, exist_ok=True)
+        (self.s.state_dir/'record-only').touch()
+        self.assertTrue(h.record_only())
+
     def test_follow_up_hallucinations_stay_silent(self):
         for heard in ('Thank you.', 'Thanks for watching!', 'thank you for watching'):
             with self.subTest(heard=heard):
