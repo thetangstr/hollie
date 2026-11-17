@@ -35,7 +35,12 @@ class HomeAssistantTests(unittest.TestCase):
             h = service.build(s)
             self.assertIsInstance(h.ha, HomeAssistant)
             self.assertEqual((h.ha.url, h.ha.token), (url, 'tok'))
-            self.assertIsNone(service.build(ServiceSettings(home=Path(t), tts_engine='piper')).ha)
+            from hollie_assistant.house import House
+            self.assertIsInstance(h.house, House)
+            self.assertEqual((h.house.url, h.house.token), (url, 'tok'))
+            plain = service.build(ServiceSettings(home=Path(t), tts_engine='piper'))
+            self.assertIsNone(plain.ha)
+            self.assertIsNone(plain.house)
 
     def test_sends_text_to_the_built_in_agent(self):
         seen = {}

@@ -38,6 +38,25 @@ class BrainEvalTests(unittest.TestCase):
     def test_unavailable_or_slow_is_a_failure(self):
         self.assertEqual(be.score({'expect': 'answer'}, Decision('slow')), (False, 'got slow'))
 
+    def test_house_details_must_match(self):
+        case = {'expect': 'control_home', 'home': {'action': 'clean_rooms', 'rooms': ['Kitchen', 'Office']}}
+        good = Decision('handoff', '', 'control_home', {'action': 'clean_rooms', 'rooms': ['Office', 'Kitchen']})
+        self.assertEqual(be.score(case, good), (True, ''))
+        bad = Decision('handoff', '', 'control_home', {'action': 'clean_rooms', 'rooms': ['Kitchen']})
+        self.assertEqual(be.score(case, bad), (False, "rooms ['Kitchen']"))
+        wrong = Decision('handoff', '', 'control_home', {'action': 'start'})
+        self.assertEqual(be.score(case, wrong), (False, 'action start'))
+
+    def test_catalog_snapshot_becomes_the_house_tool(self):
+        tools = be.tools_for({'devices': {'Office Main Lights': [['light.office', 'light']]},
+                              'rooms': {'Kitchen': ['vacuum.v', 16]}})
+        home = next(t for t in tools if t['function']['name'] == 'control_home')
+        props = home['function']['parameters']['properties']
+        self.assertEqual(props['devices']['items']['enum'], ['Office Main Lights'])
+        self.assertEqual(props['rooms']['items']['enum'], ['Kitchen'])
+        self.assertEqual(sorted(t['function']['name'] for t in tools),
+                         ['ask_big_brain', 'control_home', 'get_calendar', 'look'])
+
     def test_cases_file_is_valid(self):
         cases = be.load_cases(be.CASES)
         self.assertGreaterEqual(len(cases), 15)

@@ -69,9 +69,10 @@ class FakeHollie:
 class FakeFast:
     def __init__(self, decision=None, opinion='ask_big_brain', on_decide=None):
         self.decision, self.op, self.on_decide, self.asked, self.histories = decision, opinion, on_decide, [], []
-    def decide(self, question, history=()):
+    def decide(self, question, history=(), tools=None):
         self.asked.append(question)
         self.histories.append(list(history))
+        self.tools = tools
         if self.on_decide: self.on_decide()
         return self.decision
     def opinion(self, question):
@@ -83,6 +84,17 @@ class FakeHA:
     def converse(self, text):
         self.sent.append(text)
         return self.reply
+
+
+class FakeHouse:
+    def __init__(self, ready=True, said='Turned off the Office Main Lights.', error=False):
+        self.ready, self.said, self.error, self.acts = ready, said, error, []
+    def tool(self): return {'type': 'function', 'function': {'name': 'control_home', 'parameters': {}}}
+    def act(self, args):
+        from hollie_assistant.house import HouseError
+        self.acts.append(args)
+        if self.error: raise HouseError('home_unavailable')
+        return self.said
 
 
 class FakeTurnLog:
@@ -598,6 +610,48 @@ class FastBrainServiceTests(ServiceBase):
                 ha = FakeHA((True, 'ok'))
                 self.make(fast=FakeFast(Decision('handoff', '', 'control_home')), ha=ha).answer(said, Event())
                 self.assertEqual(ha.sent, [sent])
+
+    def test_house_actions_from_the_fast_brain_go_to_the_house(self):
+        house = FakeHouse()
+        fast = FakeFast(Decision('handoff', '', 'control_home', {'action': 'turn_off', 'devices': ['Office Main Lights']}))
+        h = self.make(fast=fast, house=house, ha=FakeHA((True, 'unused')))
+        self.assertEqual(h.answer('turn off the office light', Event()), 'Turned off the Office Main Lights.')
+        self.assertEqual(house.acts, [{'action': 'turn_off', 'devices': ['Office Main Lights']}])
+        self.assertIn(house.tool(), fast.tools)  # the fast brain saw the live device list
+        self.assertEqual((h.last_route, h.last_brain), ('home', 'house'))
+
+    def test_house_turns_are_remembered_as_tool_calls(self):
+        args = {'action': 'turn_on', 'devices': ['Office Main Lights']}
+        fast = FakeFast(Decision('handoff', '', 'control_home', args))
+        h = self.make(fast=fast, house=FakeHouse(said='Turned on the Office Main Lights.'))
+        h.on_utterance('turn on the office light')
+        h.on_utterance('and the kitchen too')
+        self.assertEqual(fast.histories[1], [('turn on the office light', 'Turned on the Office Main Lights.',
+                                              'control_home', args)])
+
+    def test_without_arguments_the_built_in_assistant_is_the_fallback(self):
+        house, ha = FakeHouse(), FakeHA((True, 'Turned on the light'))
+        h = self.make(fast=FakeFast(Decision('handoff', '', 'control_home')), house=house, ha=ha)
+        self.assertEqual(h.answer('Hey Hollie, kitchen lights on', Event()), 'Turned on the light')
+        self.assertEqual((house.acts, ha.sent), ([], ['kitchen lights on']))
+
+    def test_house_not_loaded_uses_the_static_tools(self):
+        fast = FakeFast(Decision('answer', 'Hi.'))
+        self.make(fast=fast, house=FakeHouse(ready=False)).answer('hello', Event())
+        self.assertIsNone(fast.tools)
+
+    def test_house_unreachable(self):
+        fast = FakeFast(Decision('handoff', '', 'control_home', {'action': 'turn_on', 'devices': ['X']}))
+        h = self.make(fast=fast, house=FakeHouse(error=True))
+        self.assertEqual(h.answer('lights on', Event()), PHRASES['home_down'])
+        self.assertEqual(h.last_error, 'home_unavailable')
+
+    def test_blocked_words_are_refused_even_with_arguments(self):
+        house = FakeHouse()
+        fast = FakeFast(Decision('handoff', '', 'control_home', {'action': 'turn_on', 'devices': ['Hallway Main Lights']}))
+        h = self.make(fast=fast, house=house)
+        self.assertEqual(h.answer('open the garage and turn on the hallway lights', Event()), PHRASES['home_blocked'])
+        self.assertEqual(house.acts, [])
 
     def test_garage_alarms_locks_and_cameras_are_never_sent(self):
         for text in ('open the garage door', 'disarm the alarm', 'unlock the front door', 'turn off the side door camera',

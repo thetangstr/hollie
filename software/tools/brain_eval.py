@@ -13,9 +13,11 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
-from hollie_assistant.fast_brain import FastBrain  # noqa: E402
+from hollie_assistant.fast_brain import TOOLS, FastBrain  # noqa: E402
+from hollie_assistant.house import House  # noqa: E402
 
 CASES = Path(__file__).with_name('brain_eval_cases.jsonl')
+LOCAL = Path(__file__).with_name('local')  # real house names: git-ignored snapshot and cases, never committed
 EXPECTS = ('answer', 'ask_big_brain', 'look', 'get_calendar', 'control_home')
 
 
@@ -35,6 +37,10 @@ def score(case, decision):
     got = outcome(decision)
     if got != case['expect']:
         return False, f'got {got}'
+    for key, want in case.get('home', {}).items():
+        have = decision.args.get(key)
+        if (sorted(have or []) != sorted(want)) if isinstance(want, list) else have != want:
+            return False, f'{key} {have}'
     if got == 'answer':
         text = decision.text.lower()
         words = case.get('contains_any', [])
@@ -46,17 +52,30 @@ def score(case, decision):
     return True, ''
 
 
+def tools_for(catalog):
+    """The fast model's tools with control_home built from a house catalog snapshot, as Hollie does at run time."""
+    house = House('http://unused', '')
+    house.devices = {name: [tuple(d) for d in ds] for name, ds in catalog['devices'].items()}
+    house.rooms = {name: tuple(r) for name, r in catalog.get('rooms', {}).items()}
+    return [t for t in TOOLS if t['function']['name'] != 'control_home'] + [house.tool()]
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument('--url', default='http://127.0.0.1:18081')
     parser.add_argument('--no-history', action='store_true')
     args = parser.parse_args(argv)
     fast = FastBrain(args.url, connect_s=2, total_s=30)
+    tools, cases = None, load_cases(CASES)
+    if (LOCAL/'house_catalog.json').exists():
+        tools = tools_for(json.loads((LOCAL/'house_catalog.json').read_text()))
+        if (LOCAL/'house_cases.jsonl').exists():
+            cases += load_cases(LOCAL/'house_cases.jsonl')
     passed, rows = 0, []
-    for case in load_cases(CASES):
+    for case in cases:
         history = [] if args.no_history else [tuple(h) for h in case.get('history', [])]
         start = time.monotonic()
-        decision = fast.decide(case['question'], history=history)
+        decision = fast.decide(case['question'], history=history, tools=tools)
         ok, why = score(case, decision)
         passed += ok
         rows.append(f"{'PASS' if ok else 'FAIL'} {time.monotonic()-start:4.1f}s [{case['expect']}] {case['question']}"

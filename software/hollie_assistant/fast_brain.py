@@ -3,7 +3,7 @@
 It answers simple questions itself or hands them to agy. It never triggers an action: any tool call is a hand-off.
 Never raises; anything that goes wrong is 'unavailable', and Hollie carries on exactly as before.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import http.client
 import io
 import json
@@ -19,7 +19,9 @@ SYSTEM = ("You are Hollie, a friendly home robot that lives with a family. " + A
           "You are spoken to by voice and your reply is "
           "read aloud. If you can answer from general knowledge, reply in one or two short plain sentences with no "
           "markdown. If the request needs a tool, call exactly one tool and say nothing else. Use look only for "
-          "questions about what or who is in front of you right now. Use ask_big_brain for "
+          "questions about what or who is in front of you right now. Use control_home for any light, thermostat, TV, "
+          "speaker or vacuum in any room; never decide yourself which devices exist, and never say you turned, set, "
+          "started or cleaned anything: only control_home does that. Use ask_big_brain for "
           "anything that needs current information (weather, news, scores, prices), medical, legal or money advice, "
           "long planning, or anything you are not sure about. "
           "Never give medical, legal, financial or investment advice yourself, not even a refusal: call "
@@ -54,10 +56,21 @@ class Decision:
     kind: str          # 'answer' | 'handoff' | 'slow' (timed out) | 'unavailable' (off or broken)
     text: str = ''
     tool: str = ''
+    args: dict = field(default_factory=dict, hash=False)  # the tool's arguments, e.g. which device to switch
+
+
+def _args(raw):
+    """Tool arguments as a dict; unreadable ones are empty (Hollie then falls back, never guesses)."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return {}
+    return raw if isinstance(raw, dict) else {}
 
 
 def _tool_in_content(text):
-    """The first JSON object in text that names a tool, or None."""
+    """(name, arguments) of the first JSON object in text that names a tool, or (None, {})."""
     decoder = json.JSONDecoder()
     for i, ch in enumerate(text):
         if ch != '{':
@@ -67,8 +80,8 @@ def _tool_in_content(text):
         except ValueError:
             continue
         if isinstance(obj, dict) and isinstance(obj.get('name'), str):
-            return obj['name']
-    return None
+            return obj['name'], _args(obj.get('arguments', obj.get('parameters', {})))
+    return None, {}
 
 
 class FastBrain:
@@ -92,23 +105,40 @@ class FastBrain:
         finally:
             conn.close()
 
-    def _ask(self, question, history=()):
-        earlier = [{'role': role, 'content': text} for q, a in history for role, text in (('user', q), ('assistant', a))]
+    @staticmethod
+    def _earlier(history):
+        """Chat turns for (question, answer) or (question, answer, tool, args). A house action is shown as the tool
+        call it was, with its result: shown as plain text, the model copies the confirmation without acting."""
+        out = []
+        for i, (q, a, *call) in enumerate(history):
+            out.append({'role': 'user', 'content': q})
+            if call:
+                name, args = call
+                out += [{'role': 'assistant', 'content': '', 'tool_calls': [{'id': f'call{i}', 'type': 'function',
+                         'function': {'name': name, 'arguments': json.dumps(args)}}]},
+                        {'role': 'tool', 'tool_call_id': f'call{i}', 'content': a}]
+            else:
+                out.append({'role': 'assistant', 'content': a})
+        return out
+
+    def _ask(self, question, history=(), tools=None):
+        earlier = self._earlier(history)
         body = {'model': 'default_model', 'messages': [{'role': 'system', 'content': SYSTEM}, *earlier,
                                                        {'role': 'user', 'content': question}],
-                'tools': TOOLS, 'max_tokens': 160, 'temperature': 0}
+                'tools': tools or TOOLS, 'max_tokens': 160, 'temperature': 0}
         request = Request(self.url+'/v1/chat/completions', data=json.dumps(body).encode(),
                           headers={'Content-Type': 'application/json',
                                    **({'Authorization': f'Bearer {self.token}'} if self.token else {})}, method='POST')
         with self.opener(request, self.total_s) as f:
             return json.load(f)['choices'][0]['message']
 
-    def decide(self, question, history=()):
-        """history: recent (question, spoken answer) pairs of this conversation, oldest first."""
+    def decide(self, question, history=(), tools=None):
+        """history: recent (question, spoken answer) pairs, oldest first. tools: replaces TOOLS (e.g. with the
+        house's live device list)."""
         if not self.url:
             return Decision('unavailable')
         try:
-            message = self._ask(question, history)
+            message = self._ask(question, history, tools)
         except Exception as exc:  # Hollie carries on without the fast brain
             reason = getattr(exc, 'reason', exc)
             if isinstance(exc, (TimeoutError, socket.timeout)) or isinstance(reason, (TimeoutError, socket.timeout)):
@@ -132,10 +162,11 @@ class FastBrain:
             name = fn.get('name') if isinstance(fn, dict) else None
             if not isinstance(name, str):
                 raise ValueError('tool call')
-            return Decision('handoff', '', name)
+            return Decision('handoff', '', name, _args(fn.get('arguments', {})))
         text = content.strip()
         if MARKUP.search(text) or text.startswith(('{', '[')):
-            return Decision('handoff', '', _tool_in_content(text) or '')
+            name, args = _tool_in_content(text)
+            return Decision('handoff', '', name or '', args)
         if not text:
             return Decision('handoff')
         if REFUSAL.search(text):
