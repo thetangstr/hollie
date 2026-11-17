@@ -272,8 +272,8 @@ async def run(settings):  # pragma: no cover - the live service; parts are teste
 def main():  # pragma: no cover
     from .settings import PipecatSettings
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
-    settings = PipecatSettings.load(Path(sys.argv[1]) if len(sys.argv) > 1 else
-                                    Path.home()/'hollie-assistant/config.json')
+    settings = PipecatSettings.load(Path(sys.argv[1]) if len(sys.argv) > 1 else Path.home()/'hollie-assistant/config.json',
+                                    Path.home()/'hollie-pipecat/pipecat.json')
     asyncio.run(run(settings))
 
 

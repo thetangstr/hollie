@@ -29,6 +29,13 @@ class SettingsTests(unittest.TestCase):
         with self.assertRaises(ConfigError):
             PipecatSettings.load(write({'pipecat': {'turn_cap_s': 5}}))
 
+    def test_separate_pipecat_file(self):  # the running old service rejects unknown keys in config.json
+        base = write({'follow_up_listen_s': 12})
+        extra = base.parent/'pipecat.json'
+        extra.write_text(json.dumps({'aec_delay_ms': 200}))
+        s = PipecatSettings.load(base, extra)
+        self.assertEqual((s.aec_delay_ms, s.base.follow_up_listen_s), (200, 12))
+
     def test_aec_delay_range(self):
         self.assertEqual(PipecatSettings.load(write({})).aec_delay_ms, 0)
         with self.assertRaises(ConfigError):

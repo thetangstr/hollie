@@ -30,9 +30,13 @@ class PipecatSettings:
         return self
 
     @classmethod
-    def load(cls, path):
+    def load(cls, path, extra=None):
+        """config.json (shared with the old service), its "pipecat" section, and optionally a separate pipecat.json
+        (used while the old service, which rejects unknown keys, is still installed)."""
         data = json.loads(Path(path).read_text())
         own = data.pop('pipecat', {})
+        if extra is not None and Path(extra).exists():
+            own = {**own, **json.loads(Path(extra).read_text())}
         known = {f.name for f in fields(cls)} - {'base'}
         if set(own) - known: raise ConfigError('Unknown pipecat fields: ' + ', '.join(sorted(set(own) - known)))
         return cls(base=ServiceSettings.from_dict(data), **own).validate()
