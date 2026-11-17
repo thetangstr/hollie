@@ -45,6 +45,8 @@ PHRASES = {
 BRAIN_ERRORS = {'quota': 'quota', 'auth': 'auth'}
 WAKE_REFRACTORY_S = 2.0
 CALENDAR_DAYS = 14
+STT_NOISE = {'thank you', 'thanks for watching', 'thank you for watching', 'thank you so much for watching',
+             'please subscribe'}  # Whisper's usual inventions from non-speech; ignored in follow-up windows
 ECHO_TAIL_S = 1.5  # ignore wake words this long after Hollie stops talking (her own voice/echo)
 CHIME_START = '/System/Library/Sounds/Tink.aiff'
 CHIME_END = '/System/Library/Sounds/Pop.aiff'
@@ -107,7 +109,7 @@ class Hollie:
         t.start()
         return t
 
-    def answer(self, text, cancel):
+    def answer(self, text, cancel, follow_up=False):
         r = route(text)
         self.last_route, self.last_error, self.last_brain, self.bridge_at = r.kind, '', 'local', None
         if r.kind == 'empty':
@@ -135,7 +137,7 @@ class Hollie:
             if decision.tool == 'get_calendar' and self.settings.calendar_id and self.calendar is not None:
                 self.last_route = 'calendar'  # the fast brain recognised a calendar question the keywords missed
                 return self._calendar(text, Route('calendar', 1 if 'tomorrow' in text.lower() else 0, text), cancel)
-            if decision.tool == 'look':
+            if decision.tool == 'look' and not follow_up:  # no photos from speech that never said the wake word
                 self.last_route = 'vision'  # the fast brain wants to see: same path as "what do you see"
                 r = Route('vision', question=r.question)
             if decision.kind in ('handoff', 'slow'):
@@ -260,7 +262,7 @@ class Hollie:
         self.set_state('listening')
         return remaining
 
-    def on_utterance(self, text, heard_at=None, transcribed_at=None, busy_at_wake=False):
+    def on_utterance(self, text, heard_at=None, transcribed_at=None, busy_at_wake=False, follow_up=False):
         with self.lock:
             if self.busy or busy_at_wake:  # heard while she was working: only a stop counts
                 if contains_stop(text) and self.current_cancel:
@@ -269,14 +271,14 @@ class Hollie:
             self.busy = True
             self.current_cancel = Event()
         cancel = self.current_cancel
-        self.spawn(lambda: self._turn(text, cancel, heard_at, transcribed_at))
+        self.spawn(lambda: self._turn(text, cancel, heard_at, transcribed_at, follow_up))
 
-    def _turn(self, text, cancel, heard_at=None, transcribed_at=None):
+    def _turn(self, text, cancel, heard_at=None, transcribed_at=None, follow_up=False):
         try:
             self.set_state('thinking')
             started = heard_at if heard_at is not None else self.clock()
             asked = transcribed_at if transcribed_at is not None else started
-            reply = self.answer(text, cancel)
+            reply = self.answer(text, cancel, follow_up)
             ready = self.clock()
             answer_s = round(ready-started, 2)
             bridge_s = None if self.bridge_at is None else round(self.bridge_at-started, 2)
@@ -291,7 +293,10 @@ class Hollie:
                     self.spoke_until = self.clock()
                 if not cancel.is_set():
                     self.follow_up_until = self.spoke_until + self.settings.follow_up_listen_s
-                    self.history.append((text, reply, self.clock()))
+                    if self.history and self.clock() - self.history[-1][2] > self.settings.follow_up_s:
+                        self.history.clear()  # a new conversation: never resurrect old exchanges
+                    if text.strip() and not self.last_error and self.last_route not in ('empty', 'stop'):
+                        self.history.append((text, reply, self.clock()))
                 voice_s = getattr(self.tts, 'last_first_audio_s', None)
             first_sound_s = bridge_s if bridge_s is not None else (
                 None if voice_s is None else round(answer_s+voice_s, 2))
@@ -392,7 +397,10 @@ def dispatch_capture(hollie, pcm, hearing, heard_at=None, early_only=False, busy
     if (early_only or follow_up) and route(text).kind == 'empty':
         hollie.cancel_idle()  # only the chime, or only noise in a follow-up window: stay quiet
         return
-    hollie.on_utterance(text, heard_at, time.monotonic(), busy_at_wake=busy_at_wake)
+    if follow_up and re.sub(r'[^a-z ]', '', text.lower()).strip() in STT_NOISE:
+        hollie.cancel_idle()  # speech-to-text invents these from background sound
+        return
+    hollie.on_utterance(text, heard_at, time.monotonic(), busy_at_wake=busy_at_wake, follow_up=follow_up)
 
 
 def build(settings):

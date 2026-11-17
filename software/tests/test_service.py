@@ -61,7 +61,8 @@ class FakeHollie:
     @property
     def stt(self): return self
     def transcribe(self, pcm): return self.text
-    def on_utterance(self, text, heard_at=None, transcribed_at=None, busy_at_wake=False): self.got.append(text)
+    def on_utterance(self, text, heard_at=None, transcribed_at=None, busy_at_wake=False, follow_up=False):
+        self.got.append(text)
     def cancel_idle(self): self.idled += 1
 
 
@@ -404,6 +405,9 @@ class FastBrainServiceTests(ServiceBase):
         h.check_stop_request()
         self.assertTrue(h.current_cancel.is_set())
         block.set()
+        for _ in range(200):  # let the announcement thread finish writing status before the temp dir goes
+            if not h.busy and h.state == 'idle': break
+            time.sleep(0.01)
 
     def test_timer_waits_while_hollie_is_listening(self):
         tts = FakeTTS()
@@ -533,6 +537,42 @@ class FastBrainServiceTests(ServiceBase):
         self.assertIsNotNone(brain.calls[0][1])  # a camera frame went with the question
         self.assertEqual(h.last_route, 'vision')
         self.assertEqual(tts.spoken, ['Let me check that with Gemini.'])
+
+    def test_a_fresh_question_after_a_gap_does_not_bring_back_old_ones(self):
+        fast = FakeFast(Decision('answer', 'ok'))
+        h = self.make(fast=fast)
+        h.on_utterance('old question')
+        self.clock.t = 600.0
+        h.on_utterance('new question')
+        self.clock.t = 610.0
+        h.on_utterance('follow up')
+        self.assertEqual([q for q, a in fast.histories[2]], ['new question'])
+
+    def test_errors_and_empty_turns_are_not_remembered(self):
+        fast = FakeFast(Decision('handoff', '', 'ask_big_brain'))
+        h = self.make(FakeBrain([BrainReply(False, '', '', 'failed')]), fast=fast)
+        h.on_utterance('tell me the news')       # spoken: "I can't reach my brain" style error
+        h.on_utterance('')                       # spoken: "Sorry, I didn't catch that."
+        self.assertEqual(h.recent(), [])
+
+    def test_follow_up_turns_never_take_a_photo(self):
+        brain = FakeBrain()
+        h = self.make(brain, fast=FakeFast(Decision('handoff', '', 'look')))
+        h.on_utterance("who's that at the door", follow_up=True)
+        self.assertIsNone(brain.calls[0][1])
+        self.assertNotEqual(h.last_route, 'vision')
+
+    def test_follow_up_hallucinations_stay_silent(self):
+        for heard in ('Thank you.', 'Thanks for watching!', 'thank you for watching'):
+            with self.subTest(heard=heard):
+                h = FakeHollie(heard)
+                dispatch_capture(h, b'\x01\x00', None, follow_up=True)
+                self.assertEqual((h.got, h.idled), ([], 1))
+
+    def test_thank_you_after_a_wake_word_is_still_answered(self):
+        h = FakeHollie('Thank you.')
+        dispatch_capture(h, b'\x01\x00', None)
+        self.assertEqual(h.got, ['Thank you.'])
 
     def test_calendar_read_failure_is_never_an_empty_calendar(self):
         class Broken:

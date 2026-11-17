@@ -79,6 +79,19 @@ class BrainTests(unittest.TestCase):
         self.assertIn('f.jpg', seen['cmd'][-1])
         self.assertEqual(seen['cwd'], Path('/h/brain'))
 
+    def test_gemini_is_told_it_cannot_see_when_no_photo_is_attached(self):
+        seen = {}
+        class Proc:
+            returncode = 0
+            def __init__(self, cmd, **kw): seen['cmd'] = cmd
+            def poll(self): return 0
+            def communicate(self, timeout=None):
+                return json.dumps({'status': 'SUCCESS', 'response': 'Hi.', 'conversation_id': 'c9'}), ''
+        Brain(self.s, popen=Proc).ask('who just came in', None, None, Event())
+        self.assertIn('No photo is attached', seen['cmd'][-1])
+        Brain(self.s, popen=Proc).ask('what is this', Path('/h/brain/f.jpg'), None, Event())
+        self.assertNotIn('No photo is attached', seen['cmd'][-1])
+
     def test_ask_kills_on_cancel(self):
         cancel = Event()
         state = {'killed': False}
