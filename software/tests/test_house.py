@@ -24,15 +24,17 @@ MAPS = {'service_response': {'vacuum.robo': {'maps': [{'flag': 0, 'name': '',
 
 class FakeHA:
     def __init__(self, fail=False):
-        self.posts, self.fail = [], fail
+        self.posts, self.fail, self.extra_states, self.maps = [], fail, [], MAPS
     def __call__(self, request, timeout):
         if self.fail:
             raise URLError('down')
         path = request.full_url.split(':8123')[1]
         if path == '/api/states':
-            return io.BytesIO(json.dumps(STATES).encode())
+            return io.BytesIO(json.dumps(STATES + self.extra_states).encode())
         if path.startswith('/api/services/roborock/get_maps'):
-            return io.BytesIO(json.dumps(MAPS).encode())
+            if self.maps is None:
+                raise URLError('maps down')
+            return io.BytesIO(json.dumps(self.maps).encode())
         self.posts.append((path, json.loads(request.data)))
         return io.BytesIO(b'[]')
 
@@ -68,6 +70,37 @@ class CatalogTests(unittest.TestCase):
         text = h.tool()['function']['description']
         self.assertIn('The robot vacuum is called Robo Vac.', text)
         self.assertIn('The thermostat is called Hallway Thermostat.', text)
+
+    def test_blocked_words_catch_plurals_compounds_and_entity_ids(self):
+        from hollie_assistant.house import blocked
+        for text in ('open the garages', 'Garage2', 'turn off the driveway cam', 'the cctv', 'the doorbell', 'disarming',
+                     'unlocked', 'open the gate', 'turn off the ovens', 'light.front_garage_light', 'arm the system'):
+            with self.subTest(text=text):
+                self.assertTrue(blocked(text))
+        for text in ('turn on the kitchen lights', 'what time is it on the clock', 'warm it up', 'harmony remote'):
+            with self.subTest(text=text):
+                self.assertFalse(blocked(text))
+
+    def test_entities_are_left_out_by_id_as_well_as_name(self):
+        extra = [{'entity_id': 'light.driveway_cam_floodlight', 'state': 'on', 'attributes': {'friendly_name': 'Driveway Light'}}]
+        ha = FakeHA()
+        ha.extra_states = extra
+        h = House('http://ha:8123', 'tok', opener=ha)
+        h.refresh()
+        self.assertNotIn('Driveway Light', h.devices)
+
+    def test_odd_vacuum_maps_keep_the_devices(self):
+        ha = FakeHA()
+        ha.maps = {'service_response': {'vacuum.robo': {'maps': [{'rooms': {'16': {'odd': 1}}}]}}}
+        h = House('http://ha:8123', 'tok', opener=ha)
+        self.assertTrue(h.refresh())
+        self.assertIn('Office Main Lights', h.devices)
+
+    def test_a_failed_maps_call_keeps_the_last_rooms(self):
+        h, ha = house()
+        ha.maps = None  # get_maps now fails
+        self.assertTrue(h.refresh())
+        self.assertEqual(h.rooms, {'Kitchen': ('vacuum.robo', 16), 'Living room': ('vacuum.robo', 19)})
 
     def test_failed_refresh_keeps_the_last_catalog(self):
         h, ha = house()
@@ -149,6 +182,33 @@ class ActTests(unittest.TestCase):
             with self.subTest(args=args):
                 got, posts = self.act(args)
                 self.assertEqual((got, posts), (said, []))
+
+    def test_odd_model_values_never_crash_or_misfire(self):
+        for args, said in (({'action': 'dim', 'devices': ['Kitchen Main Lights'], 'value': float('nan')},
+                            'Brightness can be from 1 to 100 percent.'),
+                           ({'action': 'dim', 'devices': ['Kitchen Main Lights'], 'value': True},
+                            'Brightness can be from 1 to 100 percent.'),
+                           ({'action': 'set_temperature', 'devices': ['Hallway Thermostat'], 'value': float('inf')},
+                            'The thermostat can be set between 50 and 85 degrees.'),
+                           ({'action': 'turn_on', 'devices': 5}, 'Which one?'),
+                           ({'action': 'clean_rooms', 'devices': ['Robo Vac'], 'rooms': [{}]}, "I don't know that room.")):
+            with self.subTest(args=args):
+                self.assertEqual(self.act(args), (said, []))
+
+    def test_a_single_name_given_as_text_works(self):
+        said, posts = self.act({'action': 'turn_off', 'devices': 'Office Main Lights'})
+        self.assertEqual(posts, [('/api/services/light/turn_off', {'entity_id': ['light.office']})])
+
+    def test_without_the_wake_word_no_thermostat_changes_or_vacuum_runs(self):
+        h, ha = house()
+        for args in ({'action': 'set_temperature', 'value': 72}, {'action': 'turn_off', 'devices': ['Hallway Thermostat']},
+                     {'action': 'start'}, {'action': 'clean_rooms', 'rooms': ['Kitchen']}):
+            with self.subTest(args=args):
+                self.assertEqual(h.act(args, woken=False), 'Say "Hey Hollie" first for that.')
+        self.assertEqual(ha.posts, [])
+        self.assertEqual(h.act({'action': 'turn_off', 'devices': ['Office Main Lights']}, woken=False),
+                         'Turned off the Office Main Lights.')
+        self.assertEqual(h.act({'action': 'dock'}, woken=False), 'Sent the Robo Vac back to its dock.')
 
     def test_unreachable_home_assistant_raises(self):
         h, _ = house(fail=True)

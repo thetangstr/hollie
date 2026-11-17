@@ -9,7 +9,7 @@ import re
 import subprocess
 import time
 
-from .persona import ABOUT
+from .persona import ABOUT_BIG
 
 PREAMBLE = ("You are Hollie, a friendly household robot. Answer in one or two short spoken "
             "sentences in plain words: no markdown, lists or links. ")
@@ -21,7 +21,7 @@ NO_PHOTO = ("No photo is attached to this question, so you cannot see anything r
 
 def preamble(settings):
     """What Hollie tells agy before every question: style, web search for current facts, home, language."""
-    text = PREAMBLE + ABOUT + ("For anything current (weather, news, scores, prices, opening hours) search the web first. ")
+    text = PREAMBLE + ABOUT_BIG + ("For anything current (weather, news, scores, prices, opening hours) search the web first. ")
     if settings.home_location:
         text += f"The household is in {settings.home_location}. "
     return text + "Reply in the same language the person used. Question: "

@@ -1,6 +1,6 @@
 """Fast first responder: a small model on the Mac Studio (mlx_lm.server, OpenAI chat API).
 
-It answers simple questions itself or hands them to agy. It never triggers an action: any tool call is a hand-off.
+It answers simple questions itself or hands them on; its tool calls are checked by Hollie before anything happens.
 Never raises; anything that goes wrong is 'unavailable', and Hollie carries on exactly as before.
 """
 from dataclasses import dataclass, field
@@ -125,7 +125,7 @@ class FastBrain:
         earlier = self._earlier(history)
         body = {'model': 'default_model', 'messages': [{'role': 'system', 'content': SYSTEM}, *earlier,
                                                        {'role': 'user', 'content': question}],
-                'tools': tools or TOOLS, 'max_tokens': 160, 'temperature': 0}
+                'tools': tools or TOOLS, 'max_tokens': 320, 'temperature': 0}  # room for a tool call naming many devices
         request = Request(self.url+'/v1/chat/completions', data=json.dumps(body).encode(),
                           headers={'Content-Type': 'application/json',
                                    **({'Authorization': f'Bearer {self.token}'} if self.token else {})}, method='POST')

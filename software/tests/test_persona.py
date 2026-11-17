@@ -7,9 +7,15 @@ from hollie_assistant.service_config import ServiceSettings
 
 
 class PersonaTests(unittest.TestCase):
-    def test_both_brains_get_the_same_self_description(self):
+    def test_the_fast_brain_gets_the_self_description(self):
         self.assertIn(ABOUT, SYSTEM)
-        self.assertIn(ABOUT, preamble(ServiceSettings()))
+
+    def test_gemini_is_told_it_cannot_change_the_house_itself(self):
+        from hollie_assistant.persona import ABOUT_BIG
+        text = preamble(ServiceSettings())
+        self.assertIn(ABOUT_BIG, text)
+        self.assertNotIn('control, in every room', text)
+        self.assertIn("couldn't reach the house controls", ABOUT_BIG)
 
     def test_says_what_she_can_and_cannot_do(self):
         for words in ('timer', 'calendar', 'head camera', 'cannot', 'move', 'arm', 'other rooms',

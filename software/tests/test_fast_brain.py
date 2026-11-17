@@ -66,7 +66,7 @@ class FastBrainTests(unittest.TestCase):
         request, timeout = op.calls[0]
         body = json.loads(request.data)
         self.assertEqual(request.full_url, 'http://192.168.86.46:18080/v1/chat/completions')
-        self.assertEqual((body['model'], body['max_tokens'], body['temperature']), ('default_model', 160, 0))
+        self.assertEqual((body['model'], body['max_tokens'], body['temperature']), ('default_model', 320, 0))
         self.assertEqual([m['role'] for m in body['messages']], ['system', 'user'])
         self.assertEqual(body['messages'][0]['content'], SYSTEM)
         self.assertEqual([t['function']['name'] for t in body['tools']], ['ask_big_brain', 'get_calendar', 'look', 'control_home'])

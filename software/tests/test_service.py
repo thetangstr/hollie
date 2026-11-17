@@ -90,9 +90,10 @@ class FakeHouse:
     def __init__(self, ready=True, said='Turned off the Office Main Lights.', error=False):
         self.ready, self.said, self.error, self.acts = ready, said, error, []
     def tool(self): return {'type': 'function', 'function': {'name': 'control_home', 'parameters': {}}}
-    def act(self, args):
+    def act(self, args, woken=True):
         from hollie_assistant.house import HouseError
         self.acts.append(args)
+        self.woken = woken
         if self.error: raise HouseError('home_unavailable')
         return self.said
 
@@ -636,7 +637,7 @@ class FastBrainServiceTests(ServiceBase):
             with self.subTest(ready=house.ready):
                 ha = FakeHA((True, 'Opened the garage'))
                 h = self.make(fast=FakeFast(Decision('handoff', '', 'control_home')), house=house, ha=ha)
-                said = h.answer('open the garages', Event())
+                said = h.answer('turn off the driveway', Event())  # a camera's name, no blocked word in it
                 self.assertEqual(ha.sent, [])
                 self.assertIn(said, (PHRASES['home_unclear'], PHRASES['home_loading']))
 
@@ -657,6 +658,24 @@ class FastBrainServiceTests(ServiceBase):
         h = self.make(fast=fast, house=house)
         self.assertEqual(h.answer('open the garage and turn on the hallway lights', Event()), PHRASES['home_blocked'])
         self.assertEqual(house.acts, [])
+
+    def test_follow_up_house_turns_tell_the_house_no_wake_word_was_said(self):
+        house = FakeHouse()
+        fast = FakeFast(Decision('handoff', '', 'control_home', {'action': 'start'}))
+        h = self.make(fast=fast, house=house)
+        h.on_utterance('start it', follow_up=True)
+        self.assertFalse(house.woken)
+
+    def test_a_fast_answer_that_claims_a_house_action_is_not_spoken(self):
+        for claim in ('Turned on the Kitchen Main Lights.', "Okay, I've switched off the lights!", 'Done, the vacuum is cleaning the kitchen.',
+                      'Sure, turning off the hallway lights now.'):
+            with self.subTest(claim=claim):
+                h = self.make(fast=FakeFast(Decision('answer', claim)), house=FakeHouse())
+                self.assertEqual(h.answer('and the kitchen too', Event()), PHRASES['home_unclear'])
+
+    def test_ordinary_answers_that_mention_lights_are_spoken(self):
+        h = self.make(fast=FakeFast(Decision('answer', 'Lights were invented long before the bulb.')), house=FakeHouse())
+        self.assertEqual(h.answer('tell me about lights', Event()), 'Lights were invented long before the bulb.')
 
     def test_garage_alarms_locks_and_cameras_are_never_sent(self):
         for text in ('open the garage door', 'disarm the alarm', 'unlock the front door', 'turn off the side door camera',

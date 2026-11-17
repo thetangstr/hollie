@@ -3,10 +3,19 @@ and a checked action. Only lights, thermostats, TVs/speakers and vacuums are eve
 mentions the garage, alarms, locks, doors, cameras, security or the oven is left out, so it cannot be targeted.
 """
 import json
+import math
 import re
 from urllib.request import Request, urlopen
 
-BLOCKED = re.compile(r'\b(garage|alarms?|arm|disarm|locks?|unlock|doors?|cameras?|security|oven)\b', re.I)
+# Words for what Hollie must never touch. Substrings where compounds are likely ("Garage2", "doorbell", "unlocked");
+# whole words where a substring would catch innocent ones ("clock", "warm", "proven").
+BLOCKED = re.compile(r'garage|alarm|camera|security|doorbell|cctv|opener|siren|shutter|\b(un)?lock|\b(dis)?arm(s|ed|ing)?\b'
+                     r'|\bdoors?\b|\bcams?\b|\bgates?\b|\bovens?\b', re.I)
+
+
+def blocked(text):
+    """True if text (an utterance, a device name or an entity id) mentions something Hollie must never touch."""
+    return bool(BLOCKED.search(text.replace('_', ' ').replace('.', ' ')))
 KINDS = ('light', 'climate', 'media_player', 'vacuum')
 # action -> {kind: (service, value field)}
 SERVICES = {
@@ -22,6 +31,7 @@ SERVICES = {
     'dock': {'vacuum': ('return_to_base', None)},
 }
 ACTIONS = (*SERVICES, 'clean_rooms', 'status')
+NEEDS_WAKE = ('start', 'clean_rooms')  # plus any thermostat change: not from overheard follow-up speech (a TV)
 RANGES = {'dim': (1, 100, 'Brightness can be from 1 to 100 percent.'),
           'volume': (0, 100, 'Volume can be from 0 to 100 percent.'),
           'set_temperature': (50, 85, 'The thermostat can be set between 50 and 85 degrees.')}
@@ -42,11 +52,23 @@ def _the(names):
 
 
 def _number(value):
+    """A finite number from the model, or None (true/false, NaN, infinity and text don't count)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
     try:
         v = float(value)
-    except (TypeError, ValueError):
+    except ValueError:
+        return None
+    if not math.isfinite(v):
         return None
     return int(v) if v == int(v) else v
+
+
+def _names(value):
+    """The model's devices or rooms as a list of strings: one name may come as plain text."""
+    if isinstance(value, str):
+        return [value]
+    return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
 
 
 class House:
@@ -68,8 +90,8 @@ class House:
             raise HouseError('home_unavailable') from None
 
     def _allowed(self, states):
-        return [e for e in states if e['entity_id'].split('.')[0] in KINDS
-                and not BLOCKED.search(e.get('attributes', {}).get('friendly_name', e['entity_id']))]
+        return [e for e in states if e['entity_id'].split('.')[0] in KINDS and not blocked(e['entity_id'])
+                and not blocked(str(e.get('attributes', {}).get('friendly_name', '')))]
 
     def refresh(self):
         """Reload the allowed devices and vacuum rooms. A failure keeps the last catalog."""
@@ -79,18 +101,25 @@ class House:
             for e in states:
                 name = e.get('attributes', {}).get('friendly_name', e['entity_id'])
                 devices.setdefault(name, []).append((e['entity_id'], e['entity_id'].split('.')[0]))
-            for entity, kind in [d for ds in devices.values() for d in ds if d[1] == 'vacuum']:
-                try:
-                    maps = self._call('/api/services/roborock/get_maps?return_response', {'entity_id': entity})
-                except HouseError:
-                    continue  # not a Roborock, or maps unavailable: start/stop/dock still work
-                for m in maps.get('service_response', {}).get(entity, {}).get('maps', [])[:1]:
-                    for room_id, room in m.get('rooms', {}).items():
-                        rooms[room] = (entity, int(room_id))
         except (HouseError, KeyError, TypeError, AttributeError, ValueError):
             return False
+        for entity, kind in [d for ds in devices.values() for d in ds if d[1] == 'vacuum']:
+            rooms.update(self._rooms(entity))
         self.devices, self.rooms = devices, rooms
         return True
+
+    def _rooms(self, vacuum):
+        """This vacuum's rooms. If its maps can't be read, keep the rooms it had: start/stop/dock work regardless."""
+        try:
+            maps = self._call('/api/services/roborock/get_maps?return_response', {'entity_id': vacuum})
+            found = {}
+            for m in maps['service_response'][vacuum]['maps'][:1]:
+                for room_id, room in m['rooms'].items():
+                    if isinstance(room, str):
+                        found[room] = (vacuum, int(room_id))
+            return found
+        except (HouseError, KeyError, TypeError, AttributeError, ValueError, IndexError):
+            return {r: v for r, v in self.rooms.items() if v[0] == vacuum}
 
     @property
     def ready(self):
@@ -117,12 +146,13 @@ class House:
             'parameters': {'type': 'object', 'properties': props, 'required': ['action']}}}
 
     # --- doing it ------------------------------------------------------------------
-    def act(self, args):
-        """Check the request, then call Home Assistant. Returns what Hollie says; HouseError if HA is unreachable."""
+    def act(self, args, woken=True):
+        """Check the request, then call Home Assistant. Returns what Hollie says; HouseError if HA is unreachable.
+        woken=False (a follow-up without the wake word): no thermostat changes and no vacuum runs."""
         action = args.get('action')
-        if action not in ACTIONS:
+        if not isinstance(action, str) or action not in ACTIONS:
             return "I couldn't work out what to do."
-        names = [n for n in args.get('devices') or [] if isinstance(n, str)]
+        names = _names(args.get('devices'))
         if action == 'status':
             return self._status(names)
         if not names:  # "set the thermostat to 70": assume the device only when exactly one could do it
@@ -133,8 +163,10 @@ class House:
             return 'Which one?'
         if any(n not in self.devices for n in names):
             return "I couldn't find that device."
+        if not woken and (action in NEEDS_WAKE or any(k == 'climate' for n in names for _, k in self.devices[n])):
+            return 'Say "Hey Hollie" first for that.'
         if action == 'clean_rooms':
-            return self._clean(names, args.get('rooms') or [])
+            return self._clean(names, _names(args.get('rooms')))
         for n in names:
             if any(k not in SERVICES[action] for _, k in self.devices[n]):
                 return f"I can't do that with the {n}."

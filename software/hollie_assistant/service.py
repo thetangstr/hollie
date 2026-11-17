@@ -24,7 +24,7 @@ from .calendar_speech import calendar_lines, local_day, say_day, spoken_time
 from .config import private_write
 from .fast_brain import TOOLS as FAST_TOOLS
 from .hearing import HearingLog
-from .house import BLOCKED, HouseError
+from .house import HouseError, blocked
 from .devices import CameraError, LevelMeter, MicError, MicStream, grab_frame
 from .router import Route, contains_stop, route
 from .timer import Timer
@@ -54,7 +54,9 @@ WAKE_REFRACTORY_S = 2.0
 CALENDAR_DAYS = 14
 STT_NOISE = {'thank you', 'thanks for watching', 'thank you for watching', 'thank you so much for watching',
              'please subscribe'}  # Whisper's usual inventions from non-speech; ignored in follow-up windows
-HOME_BLOCKED = BLOCKED
+CLAIM = re.compile(r"\b(turned|turning|switched|switching|set|setting|started|starting|stopped|stopping|paused|pausing|"
+                   r"resumed|dimmed|dimming)\s+(?:(?:on|off|up|down)\s+)?(?:the|it|your|all|both)\b"
+                   r"|\b(?:is|are) (?:now )?cleaning\b|\bsent the\b", re.I)  # a house action said, not done
 LEAD_IN = re.compile(r"^(?:(?:hey|hi|ok|okay|alright|all right|so|um|uh|please|hollie|holly)\b[\s,.!]*)+", re.I)
 ECHO_TAIL_S = 1.5  # ignore wake words this long after Hollie stops talking (her own voice/echo)
 CHIME_START = '/System/Library/Sounds/Tink.aiff'
@@ -147,9 +149,12 @@ class Hollie:
                 return ''
             if decision.kind == 'answer':
                 self.last_brain = 'fast'
+                if CLAIM.search(decision.text):  # it says it switched something, but only control_home can
+                    self.last_route = 'home'
+                    return PHRASES['home_unclear']
                 return speakable(decision.text)
             if decision.tool == 'control_home':
-                return self._home(text, decision.args)
+                return self._home(text, decision.args, woken=not follow_up)
             if decision.tool == 'get_calendar' and self.settings.calendar_id and self.calendar is not None:
                 self.last_route = 'calendar'  # the fast brain recognised a calendar question the keywords missed
                 return self._calendar(text, Route('calendar', 1 if 'tomorrow' in text.lower() else 0, text), cancel)
@@ -164,11 +169,11 @@ class Hollie:
             if bridge is not None:
                 bridge.join()
 
-    def _home(self, text, args=None):
+    def _home(self, text, args=None, woken=True):
         """Do a house command: Hollie's own checked action when the fast brain named one, otherwise Home Assistant's
         built-in assistant. Never anything that touches the garage, alarms, locks, doors, cameras or the oven."""
         self.last_route = 'home'
-        if HOME_BLOCKED.search(text):
+        if blocked(text):
             return PHRASES['home_blocked']
         if self.house is not None:  # never the built-in assistant then: it can reach whatever HA exposes
             if not self.house.ready:
@@ -177,7 +182,7 @@ class Hollie:
                 return PHRASES['home_unclear']
             self.last_brain, self.last_house_args = 'house', args
             try:
-                return self.house.act(args)
+                return self.house.act(args, woken=woken)
             except HouseError:
                 self.last_error = 'home_unavailable'
                 return PHRASES['home_down']
