@@ -69,7 +69,9 @@ class SpeakerTapTests(unittest.IsolatedAsyncioTestCase):
 
         from hollie_pipecat.echo import SpeakerTap
         ref = Reference()
-        frame = OutputAudioRawFrame(audio=b'\x10\x00' * 2400, sample_rate=24000, num_channels=1)  # 100 ms
-        down, _ = await run_test(SpeakerTap(ref), frames_to_send=[frame])
-        self.assertTrue(any(isinstance(f, OutputAudioRawFrame) for f in down))  # passed on
-        self.assertAlmostEqual(len(ref.buffer) / 2, 1600, delta=160)
+        frames = [OutputAudioRawFrame(audio=b'\x10\x00' * 2400, sample_rate=24000, num_channels=1)  # 100 ms each
+                  for _ in range(5)]
+        down, _ = await run_test(SpeakerTap(ref), frames_to_send=frames)
+        self.assertEqual(len([f for f in down if isinstance(f, OutputAudioRawFrame)]), 5)  # passed on
+        # 0.5 s at 16 kHz, less the streaming resampler's ~30 ms start-up latency
+        self.assertAlmostEqual(len(ref.buffer) / 2, 8000, delta=800)
