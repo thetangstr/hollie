@@ -69,7 +69,7 @@ class FastBrainTests(unittest.TestCase):
         self.assertEqual((body['model'], body['max_tokens'], body['temperature']), ('default_model', 160, 0))
         self.assertEqual([m['role'] for m in body['messages']], ['system', 'user'])
         self.assertEqual(body['messages'][0]['content'], SYSTEM)
-        self.assertEqual([t['function']['name'] for t in body['tools']], ['ask_big_brain', 'get_calendar', 'look'])
+        self.assertEqual([t['function']['name'] for t in body['tools']], ['ask_big_brain', 'get_calendar', 'look', 'control_home'])
         self.assertEqual(timeout, 2.5)
 
     def test_recent_exchanges_go_before_the_question(self):
@@ -93,6 +93,8 @@ class FastBrainTests(unittest.TestCase):
     def test_tools_shape(self):
         cal = next(t for t in TOOLS if t['function']['name'] == 'get_calendar')
         self.assertEqual(cal['function']['parameters']['properties']['day']['enum'], ['today', 'tomorrow'])
+        home = next(t for t in TOOLS if t['function']['name'] == 'control_home')
+        self.assertEqual(home['function']['parameters']['properties'], {})  # the whole utterance is forwarded
 
 
 

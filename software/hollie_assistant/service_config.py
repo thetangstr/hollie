@@ -29,6 +29,7 @@ class ServiceSettings:
     voice: str = 'af_heart'
     voice_speed: float = 1.0
     fast_brain_url: str = ''
+    ha_url: str = ''  # Home Assistant, e.g. http://192.168.86.180:8123 (empty = no house control)
     fast_brain_token: str = ''  # shared secret for the Studio's gatekeeper
     home_location: str = ''
     big_brain_name: str = 'Gemini'  # spoken in the hand-off line: "Let me check that with Gemini."
@@ -52,6 +53,8 @@ class ServiceSettings:
     def calendar_service_account_file(self): return self.home/'secrets/calendar-service-account.json'
     @property
     def calendar_token_file(self): return self.home/'secrets/calendar-token.json'
+    @property
+    def ha_token_file(self): return self.home/'secrets/ha-token'
 
     def validate(self):
         if not self.model.startswith('gemini-'): raise ConfigError('Only Gemini models on the Pro allowance are allowed.')

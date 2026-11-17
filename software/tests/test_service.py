@@ -78,6 +78,13 @@ class FakeFast:
         return self.op
 
 
+class FakeHA:
+    def __init__(self, reply): self.reply, self.sent = reply, []
+    def converse(self, text):
+        self.sent.append(text)
+        return self.reply
+
+
 class FakeTurnLog:
     def __init__(self): self.lines = []
     def turn(self, **fields): self.lines.append(fields)
@@ -573,6 +580,36 @@ class FastBrainServiceTests(ServiceBase):
         h = FakeHollie('Thank you.')
         dispatch_capture(h, b'\x01\x00', None)
         self.assertEqual(h.got, ['Thank you.'])
+
+    def test_house_commands_go_to_home_assistant(self):
+        ha = FakeHA((True, 'Turned off the light'))
+        h = self.make(fast=FakeFast(Decision('handoff', '', 'control_home')), ha=ha)
+        self.assertEqual(h.answer('turn off the kitchen lights', Event()), 'Turned off the light')
+        self.assertEqual(ha.sent, ['turn off the kitchen lights'])
+        self.assertEqual((h.last_route, h.last_brain), ('home', 'home_assistant'))
+
+    def test_garage_alarms_locks_and_cameras_are_never_sent(self):
+        for text in ('open the garage door', 'disarm the alarm', 'unlock the front door', 'turn off the side door camera',
+                     'turn off security', 'preheat the oven'):
+            with self.subTest(text=text):
+                ha = FakeHA((True, 'done'))
+                h = self.make(fast=FakeFast(Decision('handoff', '', 'control_home')), ha=ha)
+                self.assertEqual(h.answer(text, Event()), PHRASES['home_blocked'])
+                self.assertEqual(ha.sent, [])
+
+    def test_house_control_not_set_up(self):
+        h = self.make(fast=FakeFast(Decision('handoff', '', 'control_home')))
+        self.assertEqual(h.answer('lights on', Event()), PHRASES['home_unset'])
+
+    def test_house_controls_unreachable(self):
+        h = self.make(fast=FakeFast(Decision('handoff', '', 'control_home')), ha=FakeHA((False, '')))
+        self.assertEqual(h.answer('lights on', Event()), PHRASES['home_down'])
+        self.assertEqual(h.last_error, 'home_unavailable')
+
+    def test_home_assistant_not_understanding_is_spoken(self):
+        h = self.make(fast=FakeFast(Decision('handoff', '', 'control_home')),
+                      ha=FakeHA((False, 'Sorry, I am not aware of any device called porch')))
+        self.assertEqual(h.answer('turn on the porch light', Event()), 'Sorry, I am not aware of any device called porch')
 
     def test_calendar_read_failure_is_never_an_empty_calendar(self):
         class Broken:

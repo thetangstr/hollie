@@ -37,6 +37,9 @@ PHRASES = {
     'auth': "I need to be signed in again.",
     'camera': "My camera isn't working right now.",
     'calendar_unset': "The family calendar isn't set up yet.",
+    'home_unset': "House control isn't set up yet.",
+    'home_down': "I can't reach the house controls right now.",
+    'home_blocked': "I'm not allowed to control the garage, alarms, locks, cameras or the oven.",
     'status_ok': "I'm here and listening.",
     'mic_lost': "My microphone is disconnected.",
     'bridge_en': "Let me check that with {name}.",
@@ -47,6 +50,7 @@ WAKE_REFRACTORY_S = 2.0
 CALENDAR_DAYS = 14
 STT_NOISE = {'thank you', 'thanks for watching', 'thank you for watching', 'thank you so much for watching',
              'please subscribe'}  # Whisper's usual inventions from non-speech; ignored in follow-up windows
+HOME_BLOCKED = re.compile(r'\b(garage|alarms?|arm|disarm|locks?|unlock|doors?|cameras?|security|oven)\b', re.I)
 ECHO_TAIL_S = 1.5  # ignore wake words this long after Hollie stops talking (her own voice/echo)
 CHIME_START = '/System/Library/Sounds/Tink.aiff'
 CHIME_END = '/System/Library/Sounds/Pop.aiff'
@@ -68,8 +72,9 @@ def _spawn_thread(fn):
 
 class Hollie:
     def __init__(self, settings, stt, tts, brain, calendar, camera, usage, clock=time.monotonic, spawn=_spawn_thread,
-                 fast=None, turn_log=None):
+                 fast=None, turn_log=None, ha=None):
         self.settings, self.stt, self.tts, self.brain = settings, stt, tts, brain
+        self.ha = ha  # Home Assistant (house control), or None when not set up
         self.calendar, self.camera, self.usage, self.clock, self.spawn = calendar, camera, usage, clock, spawn
         self.state, self.last_route, self.last_error = 'idle', '', ''
         self.conversation, self.last_answer_at = None, None
@@ -134,6 +139,8 @@ class Hollie:
             if decision.kind == 'answer':
                 self.last_brain = 'fast'
                 return speakable(decision.text)
+            if decision.tool == 'control_home':
+                return self._home(text)
             if decision.tool == 'get_calendar' and self.settings.calendar_id and self.calendar is not None:
                 self.last_route = 'calendar'  # the fast brain recognised a calendar question the keywords missed
                 return self._calendar(text, Route('calendar', 1 if 'tomorrow' in text.lower() else 0, text), cancel)
@@ -147,6 +154,20 @@ class Hollie:
         finally:
             if bridge is not None:
                 bridge.join()
+
+    def _home(self, text):
+        """Pass a house command to Home Assistant, unless it touches something Hollie must never control."""
+        self.last_route = 'home'
+        if HOME_BLOCKED.search(text):
+            return PHRASES['home_blocked']
+        if self.ha is None:
+            return PHRASES['home_unset']
+        self.last_brain = 'home_assistant'
+        done, said = self.ha.converse(text)
+        if not said:
+            self.last_error = 'home_unavailable'
+            return PHRASES['home_down']
+        return speakable(said)
 
     def _calendar(self, text, r, cancel):
         """Read 14 days of the Family calendar (read-only), then let the big brain answer the question from them.
@@ -452,8 +473,12 @@ def build(settings):
                           token=settings.fast_brain_token).decide('Hello')
             log.info('fast brain warm kind=%s s=%.2f', d.kind, time.monotonic()-t0)
         _spawn_thread(warm)
+    ha = None
+    if settings.ha_url and settings.ha_token_file.exists():
+        from .ha import HomeAssistant
+        ha = HomeAssistant(settings.ha_url, settings.ha_token_file.read_text().strip())
     return Hollie(settings, stt=audio, tts=tts, fast=fast, brain=Brain(settings), calendar=calendar,
-                  camera=lambda dest: grab_frame(settings, dest),
+                  camera=lambda dest: grab_frame(settings, dest), ha=ha,
                   usage=UsageGate(usage_run, settings.reserve_percent, settings.usage_max_age_s))
 
 

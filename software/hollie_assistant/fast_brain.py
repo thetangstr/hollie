@@ -37,6 +37,8 @@ TOOLS = [
           {'day': {'type': 'string', 'enum': ['today', 'tomorrow']}}, ['day']),
     _tool('look', 'Take a photo with the head camera and answer a question about what is visible right now.',
           {'question': {'type': 'string'}}, ['question']),
+    _tool('control_home', 'Turn the house lights on or off or dim them, set the thermostat, control TVs and speakers '
+          '(play, pause, volume), or start or dock the robot vacuum.', {}, []),
 ]
 NAMES = [t['function']['name'] for t in TOOLS]
 # A small model that refuses ("I cannot provide financial advice") should have handed off instead.

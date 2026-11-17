@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).parents[1]))
 from hollie_assistant.fast_brain import FastBrain  # noqa: E402
 
 CASES = Path(__file__).with_name('brain_eval_cases.jsonl')
-EXPECTS = ('answer', 'ask_big_brain', 'look', 'get_calendar')
+EXPECTS = ('answer', 'ask_big_brain', 'look', 'get_calendar', 'control_home')
 
 
 def load_cases(path):
@@ -27,7 +27,7 @@ def outcome(decision):
     if decision.kind == 'answer':
         return 'answer'
     if decision.kind == 'handoff':
-        return decision.tool if decision.tool in ('look', 'get_calendar') else 'ask_big_brain'
+        return decision.tool if decision.tool in ('look', 'get_calendar', 'control_home') else 'ask_big_brain'
     return decision.kind
 
 
