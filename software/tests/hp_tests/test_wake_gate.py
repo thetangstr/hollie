@@ -120,3 +120,14 @@ class WakeGateTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(isinstance(f, InterruptionFrame) for f in down))
         self.assertEqual(gate.state, 'listening')
         self.assertFalse(gate.follow_up)
+
+    async def test_turn_cap_feeds_silence(self):  # a TV talking nonstop must not hold the turn open
+        s = Script()
+        gate, p = setup(s, 'listening', turn_cap_s=30.0)
+        loud = b'\x10\x27' * 320
+        frames = [at(UserStartedSpeakingFrame(), 0.0)]
+        frames += [at(InputAudioRawFrame(audio=loud, sample_rate=16000, num_channels=1), t) for t in (29.9, 30.1)]
+        down, _ = await send(p, frames)
+        audio_out = [f.audio for f in down if isinstance(f, InputAudioRawFrame)]
+        self.assertEqual(audio_out[0], loud)
+        self.assertEqual(audio_out[1], b'\x00\x00' * 320)

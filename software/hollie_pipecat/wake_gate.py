@@ -14,11 +14,12 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 class WakeGate(FrameProcessor):
     def __init__(self, detect, *, clock=time.monotonic, follow_up_s=15.0, echo_tail_s=1.5, pre_roll_s=0.5,
-                 chime=b'', chime_rate=16000, **kwargs):
+                 turn_cap_s=30.0, chime=b'', chime_rate=16000, **kwargs):
         super().__init__(**kwargs)
         self.detect, self.clock = detect, clock
         self.follow_up_s, self.echo_tail_s, self.pre_roll_s = follow_up_s, echo_tail_s, pre_roll_s
-        self.chime, self.chime_rate = chime, chime_rate
+        self.chime, self.chime_rate, self.turn_cap_s = chime, chime_rate, turn_cap_s
+        self.turn_started = 0.0
         self.state, self.follow_up, self.user_speaking = 'idle', False, False
         self.window_ends = 0.0
         self.pre_roll = deque()  # (duration_s, frame) heard while idle, so speech right after the wake isn't lost
@@ -33,7 +34,7 @@ class WakeGate(FrameProcessor):
         elif isinstance(frame, BotStoppedSpeakingFrame) and self.state in ('speaking', 'listening'):
             self._open_window()
         elif isinstance(frame, UserStartedSpeakingFrame):
-            self.user_speaking = True
+            self.user_speaking, self.turn_started = True, self.clock()
             self.follow_up = self.state == 'follow_up'
         elif isinstance(frame, UserStoppedSpeakingFrame):
             self.user_speaking = False
@@ -58,6 +59,10 @@ class WakeGate(FrameProcessor):
         if woke:
             await self._wake(frame, direction)
         elif self.state != 'idle':
+            if self.user_speaking and self.clock() - self.turn_started > self.turn_cap_s:
+                # a turn this long is a TV or a monologue: silence lets the turn end
+                frame = InputAudioRawFrame(audio=bytes(len(frame.audio)), sample_rate=frame.sample_rate,
+                                           num_channels=frame.num_channels)
             await self.push_frame(frame, direction)
 
     def _remember(self, frame):

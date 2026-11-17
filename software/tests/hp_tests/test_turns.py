@@ -1,0 +1,60 @@
+import unittest
+
+from pipecat.frames.frames import BotStartedSpeakingFrame, BotStoppedSpeakingFrame, TranscriptionFrame
+
+from hollie_assistant.service_config import ServiceSettings
+from hollie_pipecat.settings import PipecatSettings
+from hollie_pipecat.turns import StopWordStartStrategy, is_stop, turn_strategies, vad_params
+
+
+def said(text):
+    return TranscriptionFrame(text=text, user_id='', timestamp='')
+
+
+class StopWordTests(unittest.TestCase):
+    def test_is_stop(self):
+        for text in ('Stop.', 'okay stop', '停', '停下', '别说了', '算了', "I can't stop laughing"):
+            self.assertTrue(is_stop(text), text)
+        for text in ('stopwatch', 'nonstop', 'Whales.', 'I’m sorry, I’m sorry'):
+            self.assertFalse(is_stop(text), text)
+
+
+class StrategyTests(unittest.IsolatedAsyncioTestCase):
+    async def run_frames(self, frames):
+        s = StopWordStartStrategy()
+        started, resets = [], []
+
+        @s.event_handler('on_user_turn_started')
+        async def on_started(strategy, params):
+            started.append(params)
+
+        @s.event_handler('on_reset_aggregation')
+        async def on_reset(strategy):
+            resets.append(1)
+
+        for f in frames:
+            await s.process_frame(f)
+        return started, resets
+
+    async def test_speech_during_bot_does_not_start_turn(self):
+        started, resets = await self.run_frames([BotStartedSpeakingFrame(), said("I'm sorry, I'm sorry")])
+        self.assertEqual(started, [])
+        self.assertEqual(len(resets), 1)  # the words are dropped, not kept for the next turn
+
+    async def test_stop_during_bot_interrupts(self):
+        started, _ = await self.run_frames([BotStartedSpeakingFrame(), said('stop')])
+        self.assertEqual(len(started), 1)
+
+    async def test_speech_while_bot_silent_starts_turn(self):
+        started, _ = await self.run_frames([BotStartedSpeakingFrame(), BotStoppedSpeakingFrame(), said('Whales.')])
+        self.assertEqual(len(started), 1)
+
+
+class StrategyValueTests(unittest.TestCase):
+    def test_values_from_settings(self):
+        s = PipecatSettings(base=ServiceSettings())
+        self.assertEqual(vad_params(s).stop_secs, 0.25)
+        strategies = turn_strategies(s)
+        self.assertIsInstance(strategies.start[0], StopWordStartStrategy)
+        self.assertEqual(len(strategies.start), 1)  # no VAD start: speech alone never interrupts her
+        self.assertEqual(strategies.stop[0]._turn_analyzer.params.stop_secs, 3.0)
