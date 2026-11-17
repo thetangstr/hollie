@@ -2,7 +2,8 @@
 "stop" and the wake word can interrupt her) and in the follow-up window after she finishes speaking.
 
 States: idle (dropping audio), listening (woken), speaking (Hollie talking), follow_up (window after she spoke).
-`follow_up` is True for a turn that began in the follow-up window, i.e. without the wake word.
+`follow_up` is True from the moment she finishes speaking until the next wake word: speech in that time was not
+addressed to her by name.
 """
 from collections import deque
 import time
@@ -35,13 +36,13 @@ class WakeGate(FrameProcessor):
             self._open_window()
         elif isinstance(frame, UserStartedSpeakingFrame):
             self.user_speaking, self.turn_started = True, self.clock()
-            self.follow_up = self.state == 'follow_up'
         elif isinstance(frame, UserStoppedSpeakingFrame):
             self.user_speaking = False
             self._expire()
         await self.push_frame(frame, direction)
 
     def _open_window(self):
+        self.follow_up = True  # until the next wake word, nothing she hears was addressed to her by name
         if self.follow_up_s > 0:
             self.state, self.window_ends = 'follow_up', self.clock() + self.echo_tail_s + self.follow_up_s
         else:

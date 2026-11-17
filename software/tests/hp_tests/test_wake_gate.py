@@ -131,3 +131,11 @@ class WakeGateTests(unittest.IsolatedAsyncioTestCase):
         audio_out = [f.audio for f in down if isinstance(f, InputAudioRawFrame)]
         self.assertEqual(audio_out[0], loud)
         self.assertEqual(audio_out[1], b'\x00\x00' * 320)
+
+    async def test_follow_up_known_before_the_turn_is_announced(self):  # the "for me?" gate reads it per transcript
+        s = Script(wake_at=[5.0])
+        gate, p = setup(s, 'listening')
+        await send(p, [at(BotStoppedSpeakingFrame(), 0.0)] + audio(1, start=1.0))
+        self.assertTrue(gate.follow_up)
+        await send(p, audio(1, start=5.0))  # "Hey Hollie" again
+        self.assertFalse(gate.follow_up)
