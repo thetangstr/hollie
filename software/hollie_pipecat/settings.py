@@ -1,0 +1,36 @@
+"""Settings for the Pipecat service: the shared config.json plus its own "pipecat" section."""
+from dataclasses import dataclass, fields
+import json
+from pathlib import Path
+
+from hollie_assistant.config import ConfigError
+from hollie_assistant.service_config import ServiceSettings
+
+
+@dataclass
+class PipecatSettings:
+    base: ServiceSettings
+    vad_stop_s: float = 0.25        # a short silence asks Smart Turn whether the person is done
+    turn_fallback_s: float = 3.0    # Smart Turn said "not done": end anyway after this much silence
+    turn_cap_s: float = 30.0        # longest single turn
+    stt_model: str = 'mlx-community/whisper-large-v3-turbo-q4'  # chosen by measurement in Task 5
+    voice_en: str = ''              # empty: the base voice
+    voice_zh: str = 'zf_xiaobei'
+
+    def __post_init__(self):
+        self.voice_en = self.voice_en or self.base.voice
+
+    def validate(self):
+        if not 0.1 <= self.vad_stop_s <= 1: raise ConfigError('pipecat.vad_stop_s must be 0.1..1.')
+        if not 1 <= self.turn_fallback_s <= 10: raise ConfigError('pipecat.turn_fallback_s must be 1..10.')
+        if not 10 <= self.turn_cap_s <= 120: raise ConfigError('pipecat.turn_cap_s must be 10..120.')
+        if not self.stt_model: raise ConfigError('pipecat.stt_model must be set.')
+        return self
+
+    @classmethod
+    def load(cls, path):
+        data = json.loads(Path(path).read_text())
+        own = data.pop('pipecat', {})
+        known = {f.name for f in fields(cls)} - {'base'}
+        if set(own) - known: raise ConfigError('Unknown pipecat fields: ' + ', '.join(sorted(set(own) - known)))
+        return cls(base=ServiceSettings.from_dict(data), **own).validate()

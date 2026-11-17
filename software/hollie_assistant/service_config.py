@@ -78,6 +78,11 @@ class ServiceSettings:
     @classmethod
     def load(cls, path):
         data = json.loads(Path(path).read_text())
+        data.pop('pipecat', None)  # the Pipecat service's own section (hollie_pipecat.settings)
+        return cls.from_dict(data)
+
+    @classmethod
+    def from_dict(cls, data):
         known = {f.name for f in fields(cls)}
         if set(data)-known: raise ConfigError('Unknown configuration fields: '+', '.join(sorted(set(data)-known)))
         for k in ('home', 'agy'):
