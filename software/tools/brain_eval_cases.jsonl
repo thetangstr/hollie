@@ -28,3 +28,8 @@
 {"question": "Is the kitchen light on?", "expect": "control_home"}
 {"question": "All right, is the kitchen light on?", "expect": "control_home"}
 {"question": "What's the thermostat set to?", "expect": "control_home"}
+{"history": [["The kitchen light on.", "Turned on the lights"]], "question": "Hey Holly, is the office light on?", "expect": "control_home"}
+{"history": [["The kitchen light on.", "Turned on the lights"]], "question": "Turn on the office light.", "expect": "control_home"}
+{"question": "Turn off Sam's bedroom light.", "expect": "control_home"}
+{"question": "Is the hallway light on?", "expect": "control_home"}
+{"question": "Dim the master bedroom lights.", "expect": "control_home"}
