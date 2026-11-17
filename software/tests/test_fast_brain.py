@@ -72,6 +72,14 @@ class FastBrainTests(unittest.TestCase):
         self.assertEqual([t['function']['name'] for t in body['tools']], ['ask_big_brain', 'get_calendar', 'look'])
         self.assertEqual(timeout, 2.5)
 
+    def test_recent_exchanges_go_before_the_question(self):
+        op = Opener(reply('He died in 1519.'))
+        brain(op).decide('When did he die?', history=[('Who painted the Mona Lisa?', 'Leonardo da Vinci.')])
+        body = json.loads(op.calls[0][0].data)
+        self.assertEqual([(m['role'], m['content']) for m in body['messages'][1:]],
+                         [('user', 'Who painted the Mona Lisa?'), ('assistant', 'Leonardo da Vinci.'),
+                          ('user', 'When did he die?')])
+
     def test_off_when_url_empty(self):
         op = Opener(reply('ok'))
         self.assertEqual(FastBrain('', opener=op).decide('x').kind, 'unavailable')

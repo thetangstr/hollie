@@ -9,13 +9,15 @@ import re
 import subprocess
 import time
 
+from .persona import ABOUT
+
 PREAMBLE = ("You are Hollie, a friendly household robot. Answer in one or two short spoken "
             "sentences in plain words: no markdown, lists or links. ")
 
 
 def preamble(settings):
     """What Hollie tells agy before every question: style, web search for current facts, home, language."""
-    text = PREAMBLE + ("For anything current (weather, news, scores, prices, opening hours) search the web first. ")
+    text = PREAMBLE + ABOUT + ("For anything current (weather, news, scores, prices, opening hours) search the web first. ")
     if settings.home_location:
         text += f"The household is in {settings.home_location}. "
     return text + "Reply in the same language the person used. Question: "

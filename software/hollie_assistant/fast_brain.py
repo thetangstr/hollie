@@ -13,9 +13,13 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request
 
-SYSTEM = ("You are Hollie, a friendly home robot that lives with a family. You are spoken to by voice and your reply is "
+from .persona import ABOUT
+
+SYSTEM = ("You are Hollie, a friendly home robot that lives with a family. " + ABOUT +
+          "You are spoken to by voice and your reply is "
           "read aloud. If you can answer from general knowledge, reply in one or two short plain sentences with no "
-          "markdown. If the request needs a tool, call exactly one tool and say nothing else. Use ask_big_brain for "
+          "markdown. If the request needs a tool, call exactly one tool and say nothing else. Use look only for "
+          "questions about what or who is in front of you right now. Use ask_big_brain for "
           "anything that needs current information (weather, news, scores, prices), medical, legal or money advice, "
           "long planning, or anything you are not sure about. "
           "Never give medical, legal, financial or investment advice yourself, not even a refusal: call "
@@ -86,8 +90,9 @@ class FastBrain:
         finally:
             conn.close()
 
-    def _ask(self, question):
-        body = {'model': 'default_model', 'messages': [{'role': 'system', 'content': SYSTEM},
+    def _ask(self, question, history=()):
+        earlier = [{'role': role, 'content': text} for q, a in history for role, text in (('user', q), ('assistant', a))]
+        body = {'model': 'default_model', 'messages': [{'role': 'system', 'content': SYSTEM}, *earlier,
                                                        {'role': 'user', 'content': question}],
                 'tools': TOOLS, 'max_tokens': 160, 'temperature': 0}
         request = Request(self.url+'/v1/chat/completions', data=json.dumps(body).encode(),
@@ -96,11 +101,12 @@ class FastBrain:
         with self.opener(request, self.total_s) as f:
             return json.load(f)['choices'][0]['message']
 
-    def decide(self, question):
+    def decide(self, question, history=()):
+        """history: recent (question, spoken answer) pairs of this conversation, oldest first."""
         if not self.url:
             return Decision('unavailable')
         try:
-            message = self._ask(question)
+            message = self._ask(question, history)
         except Exception as exc:  # Hollie carries on without the fast brain
             reason = getattr(exc, 'reason', exc)
             if isinstance(exc, (TimeoutError, socket.timeout)) or isinstance(reason, (TimeoutError, socket.timeout)):

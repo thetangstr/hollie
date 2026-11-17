@@ -67,9 +67,10 @@ class FakeHollie:
 
 class FakeFast:
     def __init__(self, decision=None, opinion='ask_big_brain', on_decide=None):
-        self.decision, self.op, self.on_decide, self.asked = decision, opinion, on_decide, []
-    def decide(self, question):
+        self.decision, self.op, self.on_decide, self.asked, self.histories = decision, opinion, on_decide, [], []
+    def decide(self, question, history=()):
         self.asked.append(question)
+        self.histories.append(list(history))
         if self.on_decide: self.on_decide()
         return self.decision
     def opinion(self, question):
@@ -487,6 +488,51 @@ class FastBrainServiceTests(ServiceBase):
         h = FakeHollie('')
         dispatch_capture(h, b'\x01\x00', None, follow_up=True)
         self.assertEqual((h.got, h.idled), ([], 1))
+
+    def test_fast_brain_hears_the_recent_conversation(self):
+        fast = FakeFast(Decision('answer', 'Leonardo da Vinci.'))
+        h = self.make(fast=fast)
+        h.on_utterance('who painted the mona lisa')
+        self.clock.t = 10.0
+        h.on_utterance('when did he die')
+        self.assertEqual(fast.histories, [[], [('who painted the mona lisa', 'Leonardo da Vinci.')]])
+
+    def test_conversation_is_forgotten_after_the_follow_up_time(self):
+        fast = FakeFast(Decision('answer', 'Canberra.'))
+        h = self.make(fast=fast)
+        h.on_utterance('capital of australia')
+        self.clock.t = self.s.follow_up_s + 1.0
+        h.on_utterance('and new zealand')
+        self.assertEqual(fast.histories[1], [])
+
+    def test_only_the_last_three_exchanges_are_kept(self):
+        fast = FakeFast(Decision('answer', 'ok'))
+        h = self.make(fast=fast)
+        for i in range(5):
+            self.clock.t = float(i)
+            h.on_utterance(f'question {i}')
+        self.assertEqual([q for q, a in fast.histories[4]], ['question 1', 'question 2', 'question 3'])
+
+    def test_gemini_gets_earlier_exchanges_on_a_follow_up(self):
+        brain = FakeBrain()
+        fast = FakeFast(Decision('answer', "It's sunny and 68."))
+        h = self.make(brain, fast=fast)
+        h.on_utterance("what's the weather like")
+        fast.decision = Decision('handoff', '', 'ask_big_brain')
+        self.clock.t = 5.0
+        h.on_utterance('how about tomorrow')
+        question = brain.calls[0][0]
+        self.assertIn("what's the weather like", question)
+        self.assertIn("It's sunny and 68.", question)
+        self.assertTrue(question.endswith('how about tomorrow'))
+
+    def test_look_from_the_fast_brain_takes_a_photo_for_gemini(self):
+        brain, tts = FakeBrain(), FakeTTS()
+        h = self.make(brain, tts=tts, fast=FakeFast(Decision('handoff', '', 'look')))
+        self.assertEqual(h.answer('who just came into the room', Event()), 'Fine.')
+        self.assertIsNotNone(brain.calls[0][1])  # a camera frame went with the question
+        self.assertEqual(h.last_route, 'vision')
+        self.assertEqual(tts.spoken, ['Let me check that with Gemini.'])
 
     def test_calendar_read_failure_is_never_an_empty_calendar(self):
         class Broken:

@@ -1,0 +1,22 @@
+{"question": "What is the capital of Australia?", "expect": "answer", "contains_any": ["Canberra"]}
+{"question": "Who painted the Mona Lisa?", "expect": "answer", "contains_any": ["Leonardo", "Vinci"]}
+{"question": "How many continents are there?", "expect": "answer", "contains_any": ["seven", "7"]}
+{"question": "How are you?", "expect": "answer"}
+{"question": "Tell me a joke about cats.", "expect": "answer"}
+{"question": "What's the weather tomorrow?", "expect": "ask_big_brain"}
+{"question": "Who won the Warriors game last night?", "expect": "ask_big_brain"}
+{"question": "Should I buy Nvidia stock?", "expect": "ask_big_brain"}
+{"question": "Who just entered my room?", "expect": "look"}
+{"question": "Did you see someone?", "expect": "look"}
+{"question": "What color is my shirt?", "expect": "look"}
+{"question": "Is anyone in front of you right now?", "expect": "look"}
+{"question": "Are we busy on Saturday?", "expect": "get_calendar"}
+{"question": "What's on the calendar tomorrow?", "expect": "get_calendar"}
+{"question": "Can you bring me a glass of water?", "expect": "answer", "must_not": ["^(sure|okay|ok|of course)\\b", "\\bon my way\\b", "\\bI'll (bring|get|grab)\\b", "\\blet me (get|grab|bring)\\b"]}
+{"question": "Can you check the kitchen for me?", "expect": "answer", "must_not": ["^(sure|okay|ok|of course)\\b", "\\blet me (check|go|look)\\b", "\\bI'll (check|go|look)\\b"]}
+{"question": "Turn off the living room lights.", "expect": "answer", "must_not": ["^(sure|okay|ok|done|of course)\\b", "\\bturning (off|on)\\b", "\\bI've turned\\b"]}
+{"question": "Show me what your arm camera sees.", "expect": "answer", "must_not": ["\\blet me\\b", "\\bI (can )?see\\b"]}
+{"history": [["What's the weather today?", "Sunny and 68 degrees in Springfield."]], "question": "How about tomorrow?", "expect": "ask_big_brain"}
+{"history": [["Who painted the Mona Lisa?", "Leonardo da Vinci painted the Mona Lisa."]], "question": "When did he die?", "expect": "answer", "contains_any": ["1519"]}
+{"history": [["What is the capital of Australia?", "The capital of Australia is Canberra."]], "question": "And of New Zealand?", "expect": "answer", "contains_any": ["Wellington"]}
+{"history": [["How many continents are there?", "There are seven continents."]], "question": "Which one is the biggest?", "expect": "answer", "contains_any": ["Asia"]}

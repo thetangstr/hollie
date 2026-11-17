@@ -4,6 +4,7 @@ Runs as a LaunchAgent in the M1's logged-in session. Logs route names and error
 codes only; no audio, transcripts or frames are kept.
 """
 import argparse
+from collections import deque
 from datetime import datetime, timezone
 import json
 import logging
@@ -73,6 +74,7 @@ class Hollie:
         self.current_cancel = None
         self.spoke_until = float('-inf')
         self.follow_up_until = float('-inf')  # end of the no-wake-word window after an answer
+        self.history = deque(maxlen=3)  # (question, spoken answer, when) of this conversation, for both brains
         self.fast, self.turn_log = fast, turn_log
         self.last_brain, self.bridge_at = '', None
         self.timer = Timer(path=settings.state_dir/'timer.json')
@@ -124,7 +126,7 @@ class Hollie:
             return self._calendar(text, r, cancel)
         bridge = None
         if r.kind == 'general' and self.fast is not None:
-            decision = self.fast.decide(r.question)
+            decision = self.fast.decide(r.question, history=self.recent())
             if cancel.is_set():
                 return ''
             if decision.kind == 'answer':
@@ -133,6 +135,9 @@ class Hollie:
             if decision.tool == 'get_calendar' and self.settings.calendar_id and self.calendar is not None:
                 self.last_route = 'calendar'  # the fast brain recognised a calendar question the keywords missed
                 return self._calendar(text, Route('calendar', 1 if 'tomorrow' in text.lower() else 0, text), cancel)
+            if decision.tool == 'look':
+                self.last_route = 'vision'  # the fast brain wants to see: same path as "what do you see"
+                r = Route('vision', question=r.question)
             if decision.kind in ('handoff', 'slow'):
                 bridge = self._bridge(text, cancel)
         try:
@@ -194,7 +199,8 @@ class Hollie:
                 except CameraError as exc:
                     self.last_error = str(exc)
                     return PHRASES['camera']
-            reply = self.brain.ask(r.question, frame, self.conversation if follow_up else None, cancel)
+            reply = self.brain.ask(self._with_history(r.question), frame, self.conversation if follow_up else None,
+                                   cancel)
         finally:
             if frame is not None:
                 frame.unlink(missing_ok=True)
@@ -207,6 +213,20 @@ class Hollie:
         self.conversation = reply.conversation_id or self.conversation
         self.last_answer_at = self.clock()
         return speakable(reply.text)
+
+    def recent(self):
+        """The last exchanges, while a follow-up is still likely (follow_up_s since the last answer)."""
+        if not self.history or self.clock() - self.history[-1][2] > self.settings.follow_up_s:
+            return []
+        return [(q, a) for q, a, _ in self.history]
+
+    def _with_history(self, question):
+        """Gemini's own conversation only covers its answers; the fast brain and local replies are added here."""
+        earlier = self.recent()
+        if not earlier:
+            return question
+        lines = ''.join(f'Person: {q}\nHollie: {a}\n' for q, a in earlier)
+        return f'Earlier in this conversation:\n{lines}Now the person asks: {question}'
 
     # --- turn coordination ---------------------------------------------------
     def set_state(self, state):
@@ -271,6 +291,7 @@ class Hollie:
                     self.spoke_until = self.clock()
                 if not cancel.is_set():
                     self.follow_up_until = self.spoke_until + self.settings.follow_up_listen_s
+                    self.history.append((text, reply, self.clock()))
                 voice_s = getattr(self.tts, 'last_first_audio_s', None)
             first_sound_s = bridge_s if bridge_s is not None else (
                 None if voice_s is None else round(answer_s+voice_s, 2))
