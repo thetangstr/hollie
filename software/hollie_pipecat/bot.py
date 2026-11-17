@@ -23,6 +23,7 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 log = logging.getLogger('hollie_pipecat')
 EXIT_RESTART = 75  # launchd KeepAlive restarts us
 CHIME = '/System/Library/Sounds/Tink.aiff'
+OVERFLOWS = {'n': 0}  # PortAudio input overflows (audio dropped before Python saw it)
 
 
 @dataclass
@@ -103,16 +104,19 @@ class Pulse(BaseAudioFilter):
 
     def __init__(self, inner, watchdog, every_s=60):
         self.inner, self.watchdog, self.every_s = inner, watchdog, every_s
-        self.peak, self.chunks, self.next_log = 0, 0, time.monotonic() + 10
+        self.peak, self.chunks, self.next_log = 0, 0, time.monotonic() + 5
 
     async def start(self, sample_rate):
-        await self.inner.start(sample_rate)
+        if self.inner:
+            await self.inner.start(sample_rate)
 
     async def stop(self):
-        await self.inner.stop()
+        if self.inner:
+            await self.inner.stop()
 
     async def process_frame(self, frame):
-        await self.inner.process_frame(frame)
+        if self.inner:
+            await self.inner.process_frame(frame)
 
     async def filter(self, audio):
         self.watchdog.heard()
@@ -121,9 +125,9 @@ class Pulse(BaseAudioFilter):
             import numpy as np
             self.peak = max(self.peak, int(np.sqrt(np.mean(np.frombuffer(audio, np.int16).astype(np.float64) ** 2))))
         if time.monotonic() >= self.next_log:  # like the old service's "mic peak_rms" line: proof the mic is alive
-            log.info('mic peak_rms=%d chunks=%d', self.peak, self.chunks)
-            self.peak, self.chunks, self.next_log = 0, 0, time.monotonic() + self.every_s
-        return await self.inner.filter(audio)
+            log.info('mic peak_rms=%d chunks=%d overflows=%d', self.peak, self.chunks, OVERFLOWS['n'])
+            self.peak, self.chunks, self.next_log = 0, 0, time.monotonic() + (5 if log.isEnabledFor(10) else self.every_s)
+        return await self.inner.filter(audio) if self.inner else audio
 
 
 def keep_warm(ping, sleep=time.sleep, every_s=240, running=lambda: True):
@@ -195,10 +199,20 @@ async def run(settings):  # pragma: no cover - the live service; parts are teste
         d.mkdir(parents=True, exist_ok=True, mode=0o700)
 
     watchdog = Watchdog(device_id=default_output_id)
+    from pipecat.transports.local.audio import LocalAudioInputTransport
+    plain_callback = LocalAudioInputTransport._audio_in_callback
+    overflows = OVERFLOWS
+
+    def counted(self, in_data, frame_count, time_info, status):  # PortAudio input overflow: audio was dropped
+        if status:
+            overflows['n'] += 1
+        return plain_callback(self, in_data, frame_count, time_info, status)
+    LocalAudioInputTransport._audio_in_callback = counted
     reference = Reference()
     transport = LocalAudioTransport(LocalAudioTransportParams(
         audio_in_enabled=True, audio_out_enabled=True, audio_in_sample_rate=16000, audio_out_sample_rate=24000,
-        audio_in_filter=Pulse(EchoCanceller(reference, settings.aec_delay_ms), watchdog),
+        audio_in_filter=Pulse(EchoCanceller(reference, settings.aec_delay_ms) if settings.echo_cancel else None,
+                              watchdog),
         input_device_index=_input_device(b.microphone)))
 
     debug = lambda: b.debug_hearing or (b.state_dir/'record-only').exists()  # noqa: E731

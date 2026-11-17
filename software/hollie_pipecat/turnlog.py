@@ -83,6 +83,7 @@ class SessionRecorder(FrameProcessor):
         for w in (self.mic, self.speaker):
             w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
         self.events = open(session/'events.jsonl', 'a')
+        self.opened, self.next_tick = time.monotonic(), time.monotonic() + 1
 
     def write_speaker(self, pcm16k):
         if self.speaker is not None:
@@ -90,7 +91,8 @@ class SessionRecorder(FrameProcessor):
 
     def event(self, name, **fields):
         if self.events is not None:
-            self.events.write(json.dumps({'event': name, 'mic_s': round(self.mic_samples / 16000, 3), **fields},
+            self.events.write(json.dumps({'event': name, 'mic_s': round(self.mic_samples / 16000, 3),
+                                          'wall_s': round(time.monotonic() - self.opened, 3), **fields},
                                          ensure_ascii=False) + '\n')
             self.events.flush()
 
@@ -102,6 +104,9 @@ class SessionRecorder(FrameProcessor):
             if isinstance(frame, InputAudioRawFrame):
                 self.mic.writeframes(frame.audio)
                 self.mic_samples += len(frame.audio) // 2
+                if time.monotonic() >= self.next_tick:  # audio time vs wall time: shows any lost audio
+                    self.next_tick += 1
+                    self.event('tick')
             elif type(frame).__name__ in self.EVENTS:
                 self.event(type(frame).__name__, **({'text': frame.text} if isinstance(frame, TranscriptionFrame) else {}))
         await self.push_frame(frame, direction)

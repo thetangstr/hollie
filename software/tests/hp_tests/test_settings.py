@@ -38,6 +38,7 @@ class SettingsTests(unittest.TestCase):
 
     def test_aec_delay_range(self):
         self.assertEqual(PipecatSettings.load(write({})).aec_delay_ms, 0)
+        self.assertTrue(PipecatSettings.load(write({})).echo_cancel)
         with self.assertRaises(ConfigError):
             PipecatSettings.load(write({'pipecat': {'aec_delay_ms': 900}}))
 

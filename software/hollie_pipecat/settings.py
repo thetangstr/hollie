@@ -16,6 +16,7 @@ class PipecatSettings:
     stt_model: str = 'mlx-community/whisper-large-v3-turbo-q4'  # chosen by measurement in Task 5
     voice_en: str = ''              # empty: the base voice
     voice_zh: str = 'zf_xiaobei'
+    echo_cancel: bool = True        # off only to compare (barge-in needs it)
     aec_delay_ms: int = 0           # speaker-to-mic delay hint for echo cancellation, measured on the M1
 
     def __post_init__(self):
