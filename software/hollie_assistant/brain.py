@@ -9,13 +9,19 @@ import re
 import subprocess
 import time
 
+from .persona import ABOUT_BIG
+
 PREAMBLE = ("You are Hollie, a friendly household robot. Answer in one or two short spoken "
             "sentences in plain words: no markdown, lists or links. ")
 
 
+NO_PHOTO = ("No photo is attached to this question, so you cannot see anything right now; if it needs your eyes, "
+            "ask the person to say \"Hollie, what do you see?\" ")
+
+
 def preamble(settings):
     """What Hollie tells agy before every question: style, web search for current facts, home, language."""
-    text = PREAMBLE + ("For anything current (weather, news, scores, prices, opening hours) search the web first. ")
+    text = PREAMBLE + ABOUT_BIG + ("For anything current (weather, news, scores, prices, opening hours) search the web first. ")
     if settings.home_location:
         text += f"The household is in {settings.home_location}. "
     return text + "Reply in the same language the person used. Question: "
@@ -100,7 +106,7 @@ class Brain:
         self.popen = popen
 
     def ask(self, question, frame, conversation, cancel):
-        prompt = preamble(self.settings) + (vision_prompt(frame.name, question) if frame else question)
+        prompt = preamble(self.settings) + (vision_prompt(frame.name, question) if frame else NO_PHOTO + question)
         proc = self.popen(agy_command(self.settings, prompt, conversation), cwd=self.settings.work_dir,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         deadline = time.monotonic() + self.settings.print_timeout_s + 5

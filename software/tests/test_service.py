@@ -61,19 +61,41 @@ class FakeHollie:
     @property
     def stt(self): return self
     def transcribe(self, pcm): return self.text
-    def on_utterance(self, text, heard_at=None, transcribed_at=None, busy_at_wake=False): self.got.append(text)
+    def on_utterance(self, text, heard_at=None, transcribed_at=None, busy_at_wake=False, follow_up=False):
+        self.got.append(text)
     def cancel_idle(self): self.idled += 1
 
 
 class FakeFast:
     def __init__(self, decision=None, opinion='ask_big_brain', on_decide=None):
-        self.decision, self.op, self.on_decide, self.asked = decision, opinion, on_decide, []
-    def decide(self, question):
+        self.decision, self.op, self.on_decide, self.asked, self.histories = decision, opinion, on_decide, [], []
+    def decide(self, question, history=(), tools=None):
         self.asked.append(question)
+        self.histories.append(list(history))
+        self.tools = tools
         if self.on_decide: self.on_decide()
         return self.decision
     def opinion(self, question):
         return self.op
+
+
+class FakeHA:
+    def __init__(self, reply): self.reply, self.sent = reply, []
+    def converse(self, text):
+        self.sent.append(text)
+        return self.reply
+
+
+class FakeHouse:
+    def __init__(self, ready=True, said='Turned off the Office Main Lights.', error=False):
+        self.ready, self.said, self.error, self.acts = ready, said, error, []
+    def tool(self): return {'type': 'function', 'function': {'name': 'control_home', 'parameters': {}}}
+    def act(self, args, woken=True):
+        from hollie_assistant.house import HouseError
+        self.acts.append(args)
+        self.woken = woken
+        if self.error: raise HouseError('home_unavailable')
+        return self.said
 
 
 class FakeTurnLog:
@@ -403,6 +425,9 @@ class FastBrainServiceTests(ServiceBase):
         h.check_stop_request()
         self.assertTrue(h.current_cancel.is_set())
         block.set()
+        for _ in range(200):  # let the announcement thread finish writing status before the temp dir goes
+            if not h.busy and h.state == 'idle': break
+            time.sleep(0.01)
 
     def test_timer_waits_while_hollie_is_listening(self):
         tts = FakeTTS()
@@ -434,6 +459,246 @@ class FastBrainServiceTests(ServiceBase):
         self.assertIn('Sat 2026-11-21 3 PM to 4 PM: Soccer', question)
         self.assertIn('Are we busy on Saturday?', question)
         self.assertEqual(tts.spoken, ['Let me check that with Gemini.'])
+
+    def test_calendar_bridge_starts_before_the_usage_check_and_the_read(self):
+        """`agy -p /usage` can take seconds when stale; the house should already be hearing the bridge."""
+        seen, box = {}, {}
+        class SlowUsage(FakeUsage):
+            def allows(inner):
+                seen.setdefault('usage', box['h'].bridge_at is not None)
+                return True
+        class Cal(FakeCalendar):
+            def list_range(inner, *a):
+                seen.setdefault('read', box['h'].bridge_at is not None)
+                return super().list_range(*a)
+        tts = FakeTTS()
+        box['h'] = h = self.make(FakeBrain(), tts=tts, usage=SlowUsage(), calendar=Cal())
+        self.assertEqual(h.answer("what's on the family calendar this weekend", Event()), 'Fine.')
+        self.assertEqual(seen, {'usage': True, 'read': True})
+        self.assertEqual(tts.spoken, ['Let me check that with Gemini.'])
+
+    def test_follow_up_window_opens_after_an_answer(self):
+        h = self.make()
+        self.clock.t = 100.0
+        h.on_utterance('tell me a joke')  # answered and spoken at t=100
+        self.assertEqual(h.follow_up_open(101.0), 0)  # still inside the echo tail
+        remaining = h.follow_up_open(102.0)
+        self.assertAlmostEqual(remaining, 13.0)
+        self.assertEqual(h.state, 'listening')
+        self.assertEqual(h.follow_up_open(103.0), 0)  # one capture per window
+
+    def test_follow_up_window_closes_after_15_seconds(self):
+        h = self.make()
+        self.clock.t = 100.0
+        h.on_utterance('tell me a joke')
+        self.assertEqual(h.follow_up_open(115.5), 0)
+        self.assertEqual(h.state, 'idle')
+
+    def test_no_follow_up_window_when_the_answer_was_stopped(self):
+        stop = Event(); stop.set()
+        h = self.make()
+        self.clock.t = 100.0
+        h.busy, h.current_cancel = False, None
+        h._turn('tell me a joke', stop)
+        self.assertEqual(h.follow_up_open(102.0), 0)
+
+    def test_follow_up_window_can_be_turned_off(self):
+        h = self.make(settings=ServiceSettings(home=Path(self.tmp.name), follow_up_listen_s=0))
+        self.clock.t = 100.0
+        h.on_utterance('tell me a joke')
+        self.assertEqual(h.follow_up_open(102.0), 0)
+
+    def test_follow_up_capture_of_noise_stays_silent(self):
+        h = FakeHollie('')
+        dispatch_capture(h, b'\x01\x00', None, follow_up=True)
+        self.assertEqual((h.got, h.idled), ([], 1))
+
+    def test_fast_brain_hears_the_recent_conversation(self):
+        fast = FakeFast(Decision('answer', 'Leonardo da Vinci.'))
+        h = self.make(fast=fast)
+        h.on_utterance('who painted the mona lisa')
+        self.clock.t = 10.0
+        h.on_utterance('when did he die')
+        self.assertEqual(fast.histories, [[], [('who painted the mona lisa', 'Leonardo da Vinci.')]])
+
+    def test_conversation_is_forgotten_after_the_follow_up_time(self):
+        fast = FakeFast(Decision('answer', 'Canberra.'))
+        h = self.make(fast=fast)
+        h.on_utterance('capital of australia')
+        self.clock.t = self.s.follow_up_s + 1.0
+        h.on_utterance('and new zealand')
+        self.assertEqual(fast.histories[1], [])
+
+    def test_only_the_last_three_exchanges_are_kept(self):
+        fast = FakeFast(Decision('answer', 'ok'))
+        h = self.make(fast=fast)
+        for i in range(5):
+            self.clock.t = float(i)
+            h.on_utterance(f'question {i}')
+        self.assertEqual([q for q, a in fast.histories[4]], ['question 1', 'question 2', 'question 3'])
+
+    def test_gemini_gets_earlier_exchanges_on_a_follow_up(self):
+        brain = FakeBrain()
+        fast = FakeFast(Decision('answer', "It's sunny and 68."))
+        h = self.make(brain, fast=fast)
+        h.on_utterance("what's the weather like")
+        fast.decision = Decision('handoff', '', 'ask_big_brain')
+        self.clock.t = 5.0
+        h.on_utterance('how about tomorrow')
+        question = brain.calls[0][0]
+        self.assertIn("what's the weather like", question)
+        self.assertIn("It's sunny and 68.", question)
+        self.assertTrue(question.endswith('how about tomorrow'))
+
+    def test_look_from_the_fast_brain_takes_a_photo_for_gemini(self):
+        brain, tts = FakeBrain(), FakeTTS()
+        h = self.make(brain, tts=tts, fast=FakeFast(Decision('handoff', '', 'look')))
+        self.assertEqual(h.answer('who just came into the room', Event()), 'Fine.')
+        self.assertIsNotNone(brain.calls[0][1])  # a camera frame went with the question
+        self.assertEqual(h.last_route, 'vision')
+        self.assertEqual(tts.spoken, ['Let me check that with Gemini.'])
+
+    def test_a_fresh_question_after_a_gap_does_not_bring_back_old_ones(self):
+        fast = FakeFast(Decision('answer', 'ok'))
+        h = self.make(fast=fast)
+        h.on_utterance('old question')
+        self.clock.t = 600.0
+        h.on_utterance('new question')
+        self.clock.t = 610.0
+        h.on_utterance('follow up')
+        self.assertEqual([q for q, a in fast.histories[2]], ['new question'])
+
+    def test_errors_and_empty_turns_are_not_remembered(self):
+        fast = FakeFast(Decision('handoff', '', 'ask_big_brain'))
+        h = self.make(FakeBrain([BrainReply(False, '', '', 'failed')]), fast=fast)
+        h.on_utterance('tell me the news')       # spoken: "I can't reach my brain" style error
+        h.on_utterance('')                       # spoken: "Sorry, I didn't catch that."
+        self.assertEqual(h.recent(), [])
+
+    def test_follow_up_turns_never_take_a_photo(self):
+        brain = FakeBrain()
+        h = self.make(brain, fast=FakeFast(Decision('handoff', '', 'look')))
+        h.on_utterance("who's that at the door", follow_up=True)
+        self.assertIsNone(brain.calls[0][1])
+        self.assertNotEqual(h.last_route, 'vision')
+
+    def test_follow_up_hallucinations_stay_silent(self):
+        for heard in ('Thank you.', 'Thanks for watching!', 'thank you for watching'):
+            with self.subTest(heard=heard):
+                h = FakeHollie(heard)
+                dispatch_capture(h, b'\x01\x00', None, follow_up=True)
+                self.assertEqual((h.got, h.idled), ([], 1))
+
+    def test_thank_you_after_a_wake_word_is_still_answered(self):
+        h = FakeHollie('Thank you.')
+        dispatch_capture(h, b'\x01\x00', None)
+        self.assertEqual(h.got, ['Thank you.'])
+
+    def test_house_commands_go_to_home_assistant(self):
+        ha = FakeHA((True, 'Turned off the light'))
+        h = self.make(fast=FakeFast(Decision('handoff', '', 'control_home')), ha=ha)
+        self.assertEqual(h.answer('turn off the kitchen lights', Event()), 'Turned off the light')
+        self.assertEqual(ha.sent, ['turn off the kitchen lights'])
+        self.assertEqual((h.last_route, h.last_brain), ('home', 'home_assistant'))
+
+    def test_her_name_and_lead_ins_are_not_sent_to_home_assistant(self):
+        for said, sent in (('Hey Hollie, turn on the kitchen lights.', 'turn on the kitchen lights.'),
+                           ('Hey Holly, your kitchen lights on.', 'your kitchen lights on.'),
+                           ('All right, is the kitchen light on?', 'is the kitchen light on?'),
+                           ('Okay Hollie please dim the office lights', 'dim the office lights'),
+                           ('all lights off', 'all lights off')):
+            with self.subTest(said=said):
+                ha = FakeHA((True, 'ok'))
+                self.make(fast=FakeFast(Decision('handoff', '', 'control_home')), ha=ha).answer(said, Event())
+                self.assertEqual(ha.sent, [sent])
+
+    def test_house_actions_from_the_fast_brain_go_to_the_house(self):
+        house = FakeHouse()
+        fast = FakeFast(Decision('handoff', '', 'control_home', {'action': 'turn_off', 'devices': ['Office Main Lights']}))
+        h = self.make(fast=fast, house=house, ha=FakeHA((True, 'unused')))
+        self.assertEqual(h.answer('turn off the office light', Event()), 'Turned off the Office Main Lights.')
+        self.assertEqual(house.acts, [{'action': 'turn_off', 'devices': ['Office Main Lights']}])
+        self.assertIn(house.tool(), fast.tools)  # the fast brain saw the live device list
+        self.assertEqual((h.last_route, h.last_brain), ('home', 'house'))
+
+    def test_house_turns_are_remembered_as_tool_calls(self):
+        args = {'action': 'turn_on', 'devices': ['Office Main Lights']}
+        fast = FakeFast(Decision('handoff', '', 'control_home', args))
+        h = self.make(fast=fast, house=FakeHouse(said='Turned on the Office Main Lights.'))
+        h.on_utterance('turn on the office light')
+        h.on_utterance('and the kitchen too')
+        self.assertEqual(fast.histories[1], [('turn on the office light', 'Turned on the Office Main Lights.',
+                                              'control_home', args)])
+
+    def test_never_falls_back_to_the_built_in_assistant_when_the_house_is_set_up(self):
+        # the built-in assistant can reach whatever HA exposes (the garage, camera switches); the word list can't catch
+        # every phrasing ("the garages", "driveway cam"), so with house control set up it is never used
+        for house in (FakeHouse(), FakeHouse(ready=False)):
+            with self.subTest(ready=house.ready):
+                ha = FakeHA((True, 'Opened the garage'))
+                h = self.make(fast=FakeFast(Decision('handoff', '', 'control_home')), house=house, ha=ha)
+                said = h.answer('turn off the driveway', Event())  # a camera's name, no blocked word in it
+                self.assertEqual(ha.sent, [])
+                self.assertIn(said, (PHRASES['home_unclear'], PHRASES['home_loading']))
+
+    def test_house_not_loaded_uses_the_static_tools(self):
+        fast = FakeFast(Decision('answer', 'Hi.'))
+        self.make(fast=fast, house=FakeHouse(ready=False)).answer('hello', Event())
+        self.assertIsNone(fast.tools)
+
+    def test_house_unreachable(self):
+        fast = FakeFast(Decision('handoff', '', 'control_home', {'action': 'turn_on', 'devices': ['X']}))
+        h = self.make(fast=fast, house=FakeHouse(error=True))
+        self.assertEqual(h.answer('lights on', Event()), PHRASES['home_down'])
+        self.assertEqual(h.last_error, 'home_unavailable')
+
+    def test_blocked_words_are_refused_even_with_arguments(self):
+        house = FakeHouse()
+        fast = FakeFast(Decision('handoff', '', 'control_home', {'action': 'turn_on', 'devices': ['Hallway Main Lights']}))
+        h = self.make(fast=fast, house=house)
+        self.assertEqual(h.answer('open the garage and turn on the hallway lights', Event()), PHRASES['home_blocked'])
+        self.assertEqual(house.acts, [])
+
+    def test_follow_up_house_turns_tell_the_house_no_wake_word_was_said(self):
+        house = FakeHouse()
+        fast = FakeFast(Decision('handoff', '', 'control_home', {'action': 'start'}))
+        h = self.make(fast=fast, house=house)
+        h.on_utterance('start it', follow_up=True)
+        self.assertFalse(house.woken)
+
+    def test_a_fast_answer_that_claims_a_house_action_is_not_spoken(self):
+        for claim in ('Turned on the Kitchen Main Lights.', "Okay, I've switched off the lights!", 'Done, the vacuum is cleaning the kitchen.',
+                      'Sure, turning off the hallway lights now.'):
+            with self.subTest(claim=claim):
+                h = self.make(fast=FakeFast(Decision('answer', claim)), house=FakeHouse())
+                self.assertEqual(h.answer('and the kitchen too', Event()), PHRASES['home_unclear'])
+
+    def test_ordinary_answers_that_mention_lights_are_spoken(self):
+        h = self.make(fast=FakeFast(Decision('answer', 'Lights were invented long before the bulb.')), house=FakeHouse())
+        self.assertEqual(h.answer('tell me about lights', Event()), 'Lights were invented long before the bulb.')
+
+    def test_garage_alarms_locks_and_cameras_are_never_sent(self):
+        for text in ('open the garage door', 'disarm the alarm', 'unlock the front door', 'turn off the side door camera',
+                     'turn off security', 'preheat the oven'):
+            with self.subTest(text=text):
+                ha = FakeHA((True, 'done'))
+                h = self.make(fast=FakeFast(Decision('handoff', '', 'control_home')), ha=ha)
+                self.assertEqual(h.answer(text, Event()), PHRASES['home_blocked'])
+                self.assertEqual(ha.sent, [])
+
+    def test_house_control_not_set_up(self):
+        h = self.make(fast=FakeFast(Decision('handoff', '', 'control_home')))
+        self.assertEqual(h.answer('lights on', Event()), PHRASES['home_unset'])
+
+    def test_house_controls_unreachable(self):
+        h = self.make(fast=FakeFast(Decision('handoff', '', 'control_home')), ha=FakeHA((False, '')))
+        self.assertEqual(h.answer('lights on', Event()), PHRASES['home_down'])
+        self.assertEqual(h.last_error, 'home_unavailable')
+
+    def test_home_assistant_not_understanding_is_spoken(self):
+        h = self.make(fast=FakeFast(Decision('handoff', '', 'control_home')),
+                      ha=FakeHA((False, 'Sorry, I am not aware of any device called porch')))
+        self.assertEqual(h.answer('turn on the porch light', Event()), 'Sorry, I am not aware of any device called porch')
 
     def test_calendar_read_failure_is_never_an_empty_calendar(self):
         class Broken:

@@ -69,5 +69,6 @@ def calendar_lines(events, timezone_name):
                     f"{end_day}{spoken_time(e['end'], timezone_name)}")
         flat = lambda s: ' '.join(str(s).split())  # event text can't start new instruction lines
         where = f" (at {flat(e['location'])})" if e.get('location') else ''
-        lines.append(f"{when}: {flat(e['summary'])}{where}")
+        source = f" [{flat(e['calendar'])} calendar]" if e.get('calendar') else ''
+        lines.append(f"{when}: {flat(e['summary'])}{where}{source}")
     return lines

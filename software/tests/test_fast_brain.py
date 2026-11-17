@@ -6,10 +6,10 @@ from urllib.error import HTTPError, URLError
 from hollie_assistant.fast_brain import Decision, FastBrain, SYSTEM, TOOLS
 
 
-def reply(content=None, tool=None):
+def reply(content=None, tool=None, args='{}'):
     msg = {'role': 'assistant', 'content': content}
     if tool:
-        msg['tool_calls'] = [{'type': 'function', 'function': {'name': tool, 'arguments': '{}'}}]
+        msg['tool_calls'] = [{'type': 'function', 'function': {'name': tool, 'arguments': args}}]
     return json.dumps({'choices': [{'message': msg}]}).encode()
 
 
@@ -41,7 +41,7 @@ class FastBrainTests(unittest.TestCase):
 
     def test_tool_call_written_in_content_is_parsed(self):
         d = brain(Opener(reply('{"name": "ask_big_brain", "arguments": {"question": "x"}}'))).decide('x')
-        self.assertEqual(d, Decision('handoff', '', 'ask_big_brain'))
+        self.assertEqual((d.kind, d.tool), ('handoff', 'ask_big_brain'))
 
     def test_think_block_and_empty_are_handoff(self):
         self.assertEqual(brain(Opener(reply('<think>hmm</think>'))).decide('x').kind, 'handoff')
@@ -66,11 +66,53 @@ class FastBrainTests(unittest.TestCase):
         request, timeout = op.calls[0]
         body = json.loads(request.data)
         self.assertEqual(request.full_url, 'http://192.168.86.46:18080/v1/chat/completions')
-        self.assertEqual((body['model'], body['max_tokens'], body['temperature']), ('default_model', 160, 0))
+        self.assertEqual((body['model'], body['max_tokens'], body['temperature']), ('default_model', 320, 0))
         self.assertEqual([m['role'] for m in body['messages']], ['system', 'user'])
         self.assertEqual(body['messages'][0]['content'], SYSTEM)
-        self.assertEqual([t['function']['name'] for t in body['tools']], ['ask_big_brain', 'get_calendar', 'look'])
+        self.assertEqual([t['function']['name'] for t in body['tools']], ['ask_big_brain', 'get_calendar', 'look', 'control_home'])
         self.assertEqual(timeout, 2.5)
+
+    def test_recent_exchanges_go_before_the_question(self):
+        op = Opener(reply('He died in 1519.'))
+        brain(op).decide('When did he die?', history=[('Who painted the Mona Lisa?', 'Leonardo da Vinci.')])
+        body = json.loads(op.calls[0][0].data)
+        self.assertEqual([(m['role'], m['content']) for m in body['messages'][1:]],
+                         [('user', 'Who painted the Mona Lisa?'), ('assistant', 'Leonardo da Vinci.'),
+                          ('user', 'When did he die?')])
+
+    def test_house_actions_in_history_are_shown_as_tool_calls(self):
+        op = Opener(reply('ok'))
+        brain(op).decide('And the kitchen too.', history=[
+            ('Turn on the office light.', 'Turned on the Office Main Lights.', 'control_home',
+             {'action': 'turn_on', 'devices': ['Office Main Lights']})])
+        m = json.loads(op.calls[0][0].data)['messages']
+        self.assertEqual(m[2]['role'], 'assistant')
+        self.assertEqual(m[2]['tool_calls'][0]['function'],
+                         {'name': 'control_home', 'arguments': json.dumps({'action': 'turn_on', 'devices': ['Office Main Lights']})})
+        self.assertEqual((m[3]['role'], m[3]['tool_call_id'], m[3]['content']),
+                         ('tool', m[2]['tool_calls'][0]['id'], 'Turned on the Office Main Lights.'))
+        self.assertEqual(m[4], {'role': 'user', 'content': 'And the kitchen too.'})
+
+    def test_tool_arguments_are_kept(self):
+        d = brain(Opener(reply(tool='control_home', args='{"action": "turn_off", "devices": ["Office Lights"]}'))
+                  ).decide('office light off')
+        self.assertEqual((d.kind, d.tool, d.args), ('handoff', 'control_home',
+                                                    {'action': 'turn_off', 'devices': ['Office Lights']}))
+
+    def test_tool_arguments_written_in_content_are_kept(self):
+        text = '<tool_call>{"name": "control_home", "arguments": {"action": "dock"}}</tool_call>'
+        d = brain(Opener(reply(text))).decide('send the vacuum home')
+        self.assertEqual((d.tool, d.args), ('control_home', {'action': 'dock'}))
+
+    def test_unreadable_arguments_become_empty(self):
+        d = brain(Opener(reply(tool='control_home', args='{not json'))).decide('lights')
+        self.assertEqual((d.tool, d.args), ('control_home', {}))
+
+    def test_caller_can_supply_the_tools(self):
+        op = Opener(reply('ok'))
+        custom = [{'type': 'function', 'function': {'name': 'control_home', 'parameters': {'type': 'object'}}}]
+        brain(op).decide('lights on', tools=custom)
+        self.assertEqual(json.loads(op.calls[0][0].data)['tools'], custom)
 
     def test_off_when_url_empty(self):
         op = Opener(reply('ok'))
@@ -85,6 +127,8 @@ class FastBrainTests(unittest.TestCase):
     def test_tools_shape(self):
         cal = next(t for t in TOOLS if t['function']['name'] == 'get_calendar')
         self.assertEqual(cal['function']['parameters']['properties']['day']['enum'], ['today', 'tomorrow'])
+        home = next(t for t in TOOLS if t['function']['name'] == 'control_home')
+        self.assertEqual(home['function']['parameters']['properties'], {})  # the whole utterance is forwarded
 
 
 

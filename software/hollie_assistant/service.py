@@ -4,6 +4,7 @@ Runs as a LaunchAgent in the M1's logged-in session. Logs route names and error
 codes only; no audio, transcripts or frames are kept.
 """
 import argparse
+from collections import deque
 from datetime import datetime, timezone
 import json
 import logging
@@ -21,7 +22,9 @@ from .brain import Brain, agy_settings, speakable
 from .calendar import CalendarDay
 from .calendar_speech import calendar_lines, local_day, say_day, spoken_time
 from .config import private_write
+from .fast_brain import TOOLS as FAST_TOOLS
 from .hearing import HearingLog
+from .house import HouseError, blocked
 from .devices import CameraError, LevelMeter, MicError, MicStream, grab_frame
 from .router import Route, contains_stop, route
 from .timer import Timer
@@ -36,6 +39,11 @@ PHRASES = {
     'auth': "I need to be signed in again.",
     'camera': "My camera isn't working right now.",
     'calendar_unset': "The family calendar isn't set up yet.",
+    'home_unset': "House control isn't set up yet.",
+    'home_down': "I can't reach the house controls right now.",
+    'home_loading': "I'm still loading the house devices; try again in a moment.",
+    'home_unclear': "Sorry, I couldn't work out which device you meant.",
+    'home_blocked': "I'm not allowed to control the garage, alarms, locks, cameras or the oven.",
     'status_ok': "I'm here and listening.",
     'mic_lost': "My microphone is disconnected.",
     'bridge_en': "Let me check that with {name}.",
@@ -44,6 +52,12 @@ PHRASES = {
 BRAIN_ERRORS = {'quota': 'quota', 'auth': 'auth'}
 WAKE_REFRACTORY_S = 2.0
 CALENDAR_DAYS = 14
+STT_NOISE = {'thank you', 'thanks for watching', 'thank you for watching', 'thank you so much for watching',
+             'please subscribe'}  # Whisper's usual inventions from non-speech; ignored in follow-up windows
+CLAIM = re.compile(r"\b(turned|turning|switched|switching|set|setting|started|starting|stopped|stopping|paused|pausing|"
+                   r"resumed|dimmed|dimming)\s+(?:(?:on|off|up|down)\s+)?(?:the|it|your|all|both)\b"
+                   r"|\b(?:is|are) (?:now )?cleaning\b|\bsent the\b", re.I)  # a house action said, not done
+LEAD_IN = re.compile(r"^(?:(?:hey|hi|ok|okay|alright|all right|so|um|uh|please|hollie|holly)\b[\s,.!]*)+", re.I)
 ECHO_TAIL_S = 1.5  # ignore wake words this long after Hollie stops talking (her own voice/echo)
 CHIME_START = '/System/Library/Sounds/Tink.aiff'
 CHIME_END = '/System/Library/Sounds/Pop.aiff'
@@ -65,13 +79,17 @@ def _spawn_thread(fn):
 
 class Hollie:
     def __init__(self, settings, stt, tts, brain, calendar, camera, usage, clock=time.monotonic, spawn=_spawn_thread,
-                 fast=None, turn_log=None):
+                 fast=None, turn_log=None, ha=None, house=None):
         self.settings, self.stt, self.tts, self.brain = settings, stt, tts, brain
+        self.ha = ha  # Home Assistant's built-in assistant: the fallback for house commands
+        self.house = house  # Hollie's own house control (allowed devices only), or None
         self.calendar, self.camera, self.usage, self.clock, self.spawn = calendar, camera, usage, clock, spawn
         self.state, self.last_route, self.last_error = 'idle', '', ''
         self.conversation, self.last_answer_at = None, None
         self.current_cancel = None
         self.spoke_until = float('-inf')
+        self.follow_up_until = float('-inf')  # end of the no-wake-word window after an answer
+        self.history = deque(maxlen=3)  # (question, spoken answer, when) of this conversation, for both brains
         self.fast, self.turn_log = fast, turn_log
         self.last_brain, self.bridge_at = '', None
         self.timer = Timer(path=settings.state_dir/'timer.json')
@@ -104,7 +122,7 @@ class Hollie:
         t.start()
         return t
 
-    def answer(self, text, cancel):
+    def answer(self, text, cancel, follow_up=False):
         r = route(text)
         self.last_route, self.last_error, self.last_brain, self.bridge_at = r.kind, '', 'local', None
         if r.kind == 'empty':
@@ -123,15 +141,26 @@ class Hollie:
             return self._calendar(text, r, cancel)
         bridge = None
         if r.kind == 'general' and self.fast is not None:
-            decision = self.fast.decide(r.question)
+            tools = None
+            if self.house is not None and self.house.ready:  # the fast brain sees the live device list
+                tools = [t for t in FAST_TOOLS if t['function']['name'] != 'control_home'] + [self.house.tool()]
+            decision = self.fast.decide(r.question, history=self.recent(), tools=tools)
             if cancel.is_set():
                 return ''
             if decision.kind == 'answer':
                 self.last_brain = 'fast'
+                if CLAIM.search(decision.text):  # it says it switched something, but only control_home can
+                    self.last_route = 'home'
+                    return PHRASES['home_unclear']
                 return speakable(decision.text)
+            if decision.tool == 'control_home':
+                return self._home(text, decision.args, woken=not follow_up)
             if decision.tool == 'get_calendar' and self.settings.calendar_id and self.calendar is not None:
                 self.last_route = 'calendar'  # the fast brain recognised a calendar question the keywords missed
                 return self._calendar(text, Route('calendar', 1 if 'tomorrow' in text.lower() else 0, text), cancel)
+            if decision.tool == 'look' and not follow_up:  # no photos from speech that never said the wake word
+                self.last_route = 'vision'  # the fast brain wants to see: same path as "what do you see"
+                r = Route('vision', question=r.question)
             if decision.kind in ('handoff', 'slow'):
                 bridge = self._bridge(text, cancel)
         try:
@@ -140,9 +169,43 @@ class Hollie:
             if bridge is not None:
                 bridge.join()
 
+    def _home(self, text, args=None, woken=True):
+        """Do a house command: Hollie's own checked action when the fast brain named one, otherwise Home Assistant's
+        built-in assistant. Never anything that touches the garage, alarms, locks, doors, cameras or the oven."""
+        self.last_route = 'home'
+        if blocked(text):
+            return PHRASES['home_blocked']
+        if self.house is not None:  # never the built-in assistant then: it can reach whatever HA exposes
+            if not self.house.ready:
+                return PHRASES['home_loading']
+            if not (args and args.get('action')):
+                return PHRASES['home_unclear']
+            self.last_brain, self.last_house_args = 'house', args
+            try:
+                return self.house.act(args, woken=woken)
+            except HouseError:
+                self.last_error = 'home_unavailable'
+                return PHRASES['home_down']
+        if self.ha is None:
+            return PHRASES['home_unset']
+        self.last_brain = 'home_assistant'
+        done, said = self.ha.converse(LEAD_IN.sub('', text.strip()) or text)
+        if not said:
+            self.last_error = 'home_unavailable'
+            return PHRASES['home_down']
+        return speakable(said)
+
     def _calendar(self, text, r, cancel):
         """Read 14 days of the Family calendar (read-only), then let the big brain answer the question from them.
-        If the brain can't (reserve, outage), fall back to reading out today or tomorrow locally."""
+        If the brain can't (reserve, outage), fall back to reading out today or tomorrow locally.
+        The bridge starts first: a stale usage reading runs `agy -p /usage`, which takes seconds."""
+        bridge = self._bridge(text, cancel)
+        try:
+            return self._calendar_answer(text, r, cancel)
+        finally:
+            bridge.join()
+
+    def _calendar_answer(self, text, r, cancel):
         tz = self.settings.timezone
         today = local_day(0, tz)
         events = self.calendar.list_range(self.settings.calendar_id, today, CALENDAR_DAYS, tz)
@@ -157,16 +220,12 @@ class Hollie:
             return local
         lines = calendar_lines(events.events, tz)
         now = spoken_time(datetime.now(timezone.utc).isoformat(), tz)
-        question = (f"The family calendar for the next {CALENDAR_DAYS} days (today is {today:%A %Y-%m-%d} and it is now "
+        question = (f"The household's calendars for the next {CALENDAR_DAYS} days (today is {today:%A %Y-%m-%d} and it is now "
                     f"{now}; times are local):\n" + ('\n'.join(lines) or 'No events.') +
-                    "\nAnswer only from these events; if the answer isn't there, say it isn't on the family calendar. "
+                    "\nAnswer only from these events; if the answer isn't there, say it isn't on the calendar. "
                     "Do not search the web for this. "
                     f"Question: {text}")
-        bridge = self._bridge(text, cancel)
-        try:
-            reply = self._ask_agy(Route('general', question=question), cancel)
-        finally:
-            bridge.join()
+        reply = self._ask_agy(Route('general', question=question), cancel)
         if cancel.is_set():
             return ''
         if self.last_error:
@@ -189,7 +248,8 @@ class Hollie:
                 except CameraError as exc:
                     self.last_error = str(exc)
                     return PHRASES['camera']
-            reply = self.brain.ask(r.question, frame, self.conversation if follow_up else None, cancel)
+            reply = self.brain.ask(self._with_history(r.question), frame, self.conversation if follow_up else None,
+                                   cancel)
         finally:
             if frame is not None:
                 frame.unlink(missing_ok=True)
@@ -202,6 +262,20 @@ class Hollie:
         self.conversation = reply.conversation_id or self.conversation
         self.last_answer_at = self.clock()
         return speakable(reply.text)
+
+    def recent(self):
+        """The last exchanges, while a follow-up is still likely (follow_up_s since the last answer)."""
+        if not self.history or self.clock() - self.history[-1][2] > self.settings.follow_up_s:
+            return []
+        return [(q, a, *call) if call else (q, a) for q, a, _, call in self.history]
+
+    def _with_history(self, question):
+        """Gemini's own conversation only covers its answers; the fast brain and local replies are added here."""
+        earlier = self.recent()
+        if not earlier:
+            return question
+        lines = ''.join(f'Person: {q}\nHollie: {a}\n' for q, a, *_ in earlier)
+        return f'Earlier in this conversation:\n{lines}Now the person asks: {question}'
 
     # --- turn coordination ---------------------------------------------------
     def set_state(self, state):
@@ -223,7 +297,19 @@ class Hollie:
             self.set_state('listening')
         return True
 
-    def on_utterance(self, text, heard_at=None, transcribed_at=None, busy_at_wake=False):
+    def follow_up_open(self, now):
+        """After an answer, listen once more without the wake word, until follow_up_listen_s after she stopped
+        talking. Returns the seconds left to wait for speech (and starts listening), or 0."""
+        if self.busy or self.state != 'idle' or now < self.spoke_until + ECHO_TAIL_S:
+            return 0
+        remaining = self.follow_up_until - now
+        self.follow_up_until = float('-inf')  # one capture per window; the next answer opens a new one
+        if remaining <= 0:
+            return 0
+        self.set_state('listening')
+        return remaining
+
+    def on_utterance(self, text, heard_at=None, transcribed_at=None, busy_at_wake=False, follow_up=False):
         with self.lock:
             if self.busy or busy_at_wake:  # heard while she was working: only a stop counts
                 if contains_stop(text) and self.current_cancel:
@@ -232,14 +318,14 @@ class Hollie:
             self.busy = True
             self.current_cancel = Event()
         cancel = self.current_cancel
-        self.spawn(lambda: self._turn(text, cancel, heard_at, transcribed_at))
+        self.spawn(lambda: self._turn(text, cancel, heard_at, transcribed_at, follow_up))
 
-    def _turn(self, text, cancel, heard_at=None, transcribed_at=None):
+    def _turn(self, text, cancel, heard_at=None, transcribed_at=None, follow_up=False):
         try:
             self.set_state('thinking')
             started = heard_at if heard_at is not None else self.clock()
             asked = transcribed_at if transcribed_at is not None else started
-            reply = self.answer(text, cancel)
+            reply = self.answer(text, cancel, follow_up)
             ready = self.clock()
             answer_s = round(ready-started, 2)
             bridge_s = None if self.bridge_at is None else round(self.bridge_at-started, 2)
@@ -252,6 +338,13 @@ class Hollie:
                     self.tts.speak(reply, cancel)
                 finally:
                     self.spoke_until = self.clock()
+                if not cancel.is_set():
+                    self.follow_up_until = self.spoke_until + self.settings.follow_up_listen_s
+                    if self.history and self.clock() - self.history[-1][2] > self.settings.follow_up_s:
+                        self.history.clear()  # a new conversation: never resurrect old exchanges
+                    if text.strip() and not self.last_error and self.last_route not in ('empty', 'stop'):
+                        call = ('control_home', self.last_house_args) if self.last_brain == 'house' else ()
+                        self.history.append((text, reply, self.clock(), call))
                 voice_s = getattr(self.tts, 'last_first_audio_s', None)
             first_sound_s = bridge_s if bridge_s is not None else (
                 None if voice_s is None else round(answer_s+voice_s, 2))
@@ -336,7 +429,7 @@ def _chime(path):
         pass
 
 
-def dispatch_capture(hollie, pcm, hearing, heard_at=None, early_only=False, busy_at_wake=False):
+def dispatch_capture(hollie, pcm, hearing, heard_at=None, early_only=False, busy_at_wake=False, follow_up=False):
     """Transcribe one post-wake capture, optionally keep it (test mode), and hand the text to Hollie."""
     try:
         text = hollie.stt.transcribe(pcm[:256000])
@@ -349,10 +442,13 @@ def dispatch_capture(hollie, pcm, hearing, heard_at=None, early_only=False, busy
             hearing.record(pcm[:256000], text, route(text).kind)
         except OSError as exc:
             log.warning('hearing log failed error=%s', type(exc).__name__)
-    if early_only and route(text).kind == 'empty':
-        hollie.cancel_idle()  # only the chime was heard: stay quiet
+    if (early_only or follow_up) and route(text).kind == 'empty':
+        hollie.cancel_idle()  # only the chime, or only noise in a follow-up window: stay quiet
         return
-    hollie.on_utterance(text, heard_at, time.monotonic(), busy_at_wake=busy_at_wake)
+    if follow_up and re.sub(r'[^a-z ]', '', text.lower()).strip() in STT_NOISE:
+        hollie.cancel_idle()  # speech-to-text invents these from background sound
+        return
+    hollie.on_utterance(text, heard_at, time.monotonic(), busy_at_wake=busy_at_wake, follow_up=follow_up)
 
 
 def build(settings):
@@ -404,8 +500,21 @@ def build(settings):
                           token=settings.fast_brain_token).decide('Hello')
             log.info('fast brain warm kind=%s s=%.2f', d.kind, time.monotonic()-t0)
         _spawn_thread(warm)
+    ha = house = None
+    if settings.ha_url and settings.ha_token_file.exists():
+        from .ha import HomeAssistant
+        from .house import House
+        token = settings.ha_token_file.read_text().strip()
+        ha, house = HomeAssistant(settings.ha_url, token), House(settings.ha_url, token)
+
+        def keep_fresh():  # the device list: now, then every refresh_s; a failure keeps the last one
+            while True:
+                ok = house.refresh()
+                log.info('house devices=%d rooms=%d ok=%s', len(house.devices), len(house.rooms), ok)
+                time.sleep(house.refresh_s if ok else 30)
+        _spawn_thread(keep_fresh)
     return Hollie(settings, stt=audio, tts=tts, fast=fast, brain=Brain(settings), calendar=calendar,
-                  camera=lambda dest: grab_frame(settings, dest),
+                  camera=lambda dest: grab_frame(settings, dest), ha=ha, house=house,
                   usage=UsageGate(usage_run, settings.reserve_percent, settings.usage_max_age_s))
 
 
@@ -439,14 +548,17 @@ def run_forever(settings):
     log.info('started wake=%s hearing_log=%s vad=%s', ','.join(settings.wake_names), 'on' if hearing else 'off',
              'silero' if vad else 'loudness')
 
-    def new_collector():
+    def new_collector(wait_s=None):
+        # after the wake chime: ignore the chime, wait 4 s for speech. Follow-up: no chime, wait out the window
+        extra = {} if wait_s is None else {'no_speech_s': wait_s, 'max_s': wait_s + 8.0}
+        ignore_s = CHIME_IGNORE_S if wait_s is None else 0.0
         if vad is None:
-            return UtteranceCollector(ignore_s=CHIME_IGNORE_S)
+            return UtteranceCollector(ignore_s=ignore_s, **extra)
         vad.reset()
-        return UtteranceCollector(is_speech=vad.is_speech, silence_s=VAD_SILENCE_S, ignore_s=CHIME_IGNORE_S)
+        return UtteranceCollector(is_speech=vad.is_speech, silence_s=VAD_SILENCE_S, ignore_s=ignore_s, **extra)
 
     while True:
-        collector, last_detection, busy_at_wake = None, float('-inf'), False
+        collector, last_detection, busy_at_wake, follow_up = None, float('-inf'), False, False
         try:
             for chunk in mic.chunks():
                 if announced_mic_loss:
@@ -459,11 +571,14 @@ def run_forever(settings):
                     log.info('mic peak_rms=%d', level)
                 if collector is not None:
                     if collector.feed(chunk):
-                        _chime(CHIME_END)
-                        log.info('capture seconds=%.1f voiced=%s', collector.total/32000, collector.voiced)
+                        if collector.voiced or not follow_up:  # a follow-up window that heard nothing ends quietly
+                            _chime(CHIME_END)
+                        log.info('capture seconds=%.1f voiced=%s follow_up=%s', collector.total/32000,
+                                 collector.voiced, follow_up)
                         if collector.voiced:
                             Thread(target=dispatch_capture, args=(hollie, collector.pcm, hearing, time.monotonic(),
-                                                                  collector.early_only, busy_at_wake), daemon=True).start()
+                                                                  collector.early_only, busy_at_wake, follow_up),
+                                   daemon=True).start()
                         else:
                             hollie.cancel_idle()
                         collector = None
@@ -475,11 +590,17 @@ def run_forever(settings):
                     last_detection = time.monotonic()
                     log.info('wake name=%s state=%s', name, hollie.state)
                     if hollie.on_detection():
-                        busy_at_wake = hollie.busy  # a capture that starts mid-turn may only stop it
+                        busy_at_wake, follow_up = hollie.busy, False  # a capture that starts mid-turn may only stop it
                         _chime(CHIME_START)
                         collector = new_collector()
                     else:
                         log.info('wake ignored')
+                elif not name:
+                    wait_s = hollie.follow_up_open(time.monotonic())
+                    if wait_s:
+                        log.info('follow-up listening s=%.1f', wait_s)
+                        busy_at_wake, follow_up = False, True
+                        collector = new_collector(wait_s)
         except MicError:
             log.warning('microphone unavailable')
             hollie.set_state('error')

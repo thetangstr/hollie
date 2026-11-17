@@ -23,11 +23,13 @@ class ServiceSettings:
     reserve_percent: float = 20.0
     usage_max_age_s: int = 600
     follow_up_s: int = 30
+    follow_up_listen_s: int = 15  # after an answer, listen this long without the wake word (0 = off)
     debug_hearing: bool = False
     tts_engine: str = 'kokoro'
     voice: str = 'af_heart'
     voice_speed: float = 1.0
     fast_brain_url: str = ''
+    ha_url: str = ''  # Home Assistant, e.g. http://192.168.86.180:8123 (empty = no house control)
     fast_brain_token: str = ''  # shared secret for the Studio's gatekeeper
     home_location: str = ''
     big_brain_name: str = 'Gemini'  # spoken in the hand-off line: "Let me check that with Gemini."
@@ -51,12 +53,15 @@ class ServiceSettings:
     def calendar_service_account_file(self): return self.home/'secrets/calendar-service-account.json'
     @property
     def calendar_token_file(self): return self.home/'secrets/calendar-token.json'
+    @property
+    def ha_token_file(self): return self.home/'secrets/ha-token'
 
     def validate(self):
         if not self.model.startswith('gemini-'): raise ConfigError('Only Gemini models on the Pro allowance are allowed.')
         if not 0 < self.print_timeout_s <= 60: raise ConfigError('print_timeout_s must be 1..60.')
         if not 0 <= self.reserve_percent <= 90: raise ConfigError('reserve_percent must be 0..90.')
         if not 0 <= self.follow_up_s <= 120: raise ConfigError('follow_up_s must be 0..120.')
+        if not 0 <= self.follow_up_listen_s <= 60: raise ConfigError('follow_up_listen_s must be 0..60.')
         if not self.wake_names or not all(isinstance(n, str) and n for n in self.wake_names):
             raise ConfigError('wake_names must be a non-empty list of names.')
         if not isinstance(self.debug_keep, int) or self.debug_keep < 1: raise ConfigError('debug_keep must be >= 1.')
