@@ -1,0 +1,6 @@
+# Installed with uv (kokoro-onnx declares requires-python <3.14 but runs on 3.14, as in software/requirements.txt).
+# PyAudio needs Homebrew portaudio: CFLAGS=-I/opt/homebrew/include LDFLAGS=-L/opt/homebrew/lib
+pipecat-ai[local,local-smart-turn,mlx-whisper,whisper,kokoro,openai,silero]==1.15.0
+pywebrtc-audio==0.2.0
+kokoro-onnx==0.6.1
+mlx-whisper==0.4.3

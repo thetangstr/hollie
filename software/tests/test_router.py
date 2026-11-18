@@ -49,3 +49,9 @@ class MorePhraseTests(unittest.TestCase):
         for t in ['Are you there, Hollie?', 'Are you there Holly', 'Hollie, are you there?']:
             self.assertEqual(route(t).kind, 'status', t)
         self.assertEqual(route('Can you stop the timer for the oven?').kind, 'timer')  # not 'stop'
+
+    def test_status_with_a_greeting_in_front(self):  # heard live 2026-11-18: these went to the model, or to Gemini
+        for t in ['Hey Holly, are you listening?', 'Hey, Hollie, are you there?', 'OK Holly can you hear me?',
+                  'Are you still there?']:
+            self.assertEqual(route(t).kind, 'status', t)
+        self.assertEqual(route('Are you there yet with the dishes?').kind, 'general')
