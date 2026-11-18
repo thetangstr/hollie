@@ -23,12 +23,13 @@ class PipelineOrderTests(unittest.TestCase):
             transport_in=Fake('in'), recorder=Fake('recorder'), gate=WakeGate(lambda c: False), stt=Fake('stt'),
             record_only=RecordOnly('/nonexistent', None, active=lambda: False),
             directed=DirectedGate(lambda: False, lambda t, p: True, lambda: None), fast_paths=FastPaths(None),
-            user_agg=Fake('user'), history=HistoryWindow(), tools=bot.LiveTools(lambda: []), watch=watch,
+            user_agg=Fake('user'), history=HistoryWindow(), answers=Fake('answers'),
+            tools=bot.LiveTools(lambda: []), watch=watch,
             llm=Fake('llm'), claim=ClaimGuard(), tts=Fake('tts'), transport_out=Fake('out'), tap=SpeakerTap(None),
             assistant_agg=Fake('assistant'))
         names = [type(p).__name__ if not isinstance(p, Fake) else p.name for p in bot.ordered(parts)]
         self.assertEqual(names, ['in', 'recorder', 'WakeGate', 'stt', 'RecordOnly', 'DirectedGate', 'FastPaths', 'user',
-                                 'HistoryWindow', 'LiveTools', '_Before', 'llm', '_After', 'ClaimGuard', 'tts', 'out',
+                                 'HistoryWindow', 'answers', 'LiveTools', '_Before', 'llm', '_After', 'ClaimGuard', 'tts', 'out',
                                  'SpeakerTap', 'assistant'])
 
 
@@ -62,31 +63,48 @@ class WatchdogTests(unittest.TestCase):
         self.assertEqual(exits, [75])
 
 
-class KeepWarmTests(unittest.TestCase):
-    def test_keep_warm_pings(self):
-        clock, pings = FakeClock(), []
+class WarmBrainTests(unittest.IsolatedAsyncioTestCase):
+    async def run_warm(self, infer):
+        clock = FakeClock()
 
-        def sleep(s):
+        async def sleep(s):
             clock.now += s
-        bot.keep_warm(lambda: pings.append(clock.now), sleep=sleep, every_s=240, running=lambda: clock.now < 540)
-        self.assertEqual(pings, [240, 480])
+        await bot.warm_brain(infer, sleep=sleep, first_s=5, every_s=240, running=lambda: clock.now < 500)
+        return clock
 
-    def test_ping_failure_keeps_going(self):
-        clock, calls = FakeClock(), []
+    async def test_warms_at_start_and_every_few_minutes(self):
+        at = []
+        clock = FakeClock()
 
-        def ping():
+        async def sleep(s):
+            clock.now += s
+
+        async def infer():
+            at.append(clock.now)
+        await bot.warm_brain(infer, sleep=sleep, first_s=5, every_s=240, running=lambda: clock.now < 500)
+        self.assertEqual(at, [5, 245, 485])
+
+    async def test_failure_keeps_going(self):
+        calls = []
+
+        async def infer():
             calls.append(1)
             raise OSError('studio down')
-        bot.keep_warm(ping, sleep=lambda s: setattr(clock, 'now', clock.now + s), every_s=240,
-                      running=lambda: clock.now < 540)
-        self.assertEqual(len(calls), 2)
+        await self.run_warm(infer)
+        self.assertEqual(len(calls), 3)
+
+    def test_warm_context_is_the_real_prompt(self):
+        from hollie_pipecat.brain import SYSTEM
+        context = bot.warm_context(None)
+        self.assertEqual(context.get_messages()[0], {'role': 'system', 'content': SYSTEM})
+        self.assertEqual([f.name for f in context.tools.standard_tools], ['get_calendar', 'get_weather', 'look', 'ask_big_brain'])
 
 
 class ToolSchemaTests(unittest.TestCase):
     def test_openai_dicts_become_function_schemas(self):
         from hollie_pipecat.brain import TOOLS
         schema = bot.to_tools_schema(TOOLS)
-        self.assertEqual([f.name for f in schema.standard_tools], ['get_calendar', 'look', 'ask_big_brain'])
+        self.assertEqual([f.name for f in schema.standard_tools], ['get_calendar', 'get_weather', 'look', 'ask_big_brain'])
         self.assertEqual(schema.standard_tools[0].required, ['start'])
 
 
@@ -109,3 +127,45 @@ class ChimeTests(unittest.TestCase):
         ran = []
         bot.play_chime(popen=lambda argv, **kw: ran.append(argv))
         self.assertEqual(ran, [['/usr/bin/afplay', bot.CHIME]])
+
+
+class SpeakerKeepAliveTests(unittest.TestCase):
+    def test_keepalive_pcm_is_minus_50_dbfs(self):
+        import numpy as np
+        pcm = bot.keepalive_pcm(24000)
+        samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float64) / 32768.0
+        rms_db = 20 * np.log10(np.sqrt(np.mean(samples ** 2)))
+        self.assertTrue(-53 < rms_db < -47, rms_db)
+
+    def test_speaker_keepalive_opens_and_closes_stream(self):
+        events = []
+
+        class FakeStream:
+            def __init__(self, cb):
+                self.cb = cb
+
+            def start_stream(self):
+                events.append('start')
+
+            def stop_stream(self):
+                events.append('stop')
+
+            def close(self):
+                events.append('close')
+
+        class FakePA:
+            def get_format_from_width(self, w):
+                return w
+
+            def open(self, **kw):
+                events.append(('open', kw['rate'], kw['channels'], kw['output']))
+                self.stream = FakeStream(kw['stream_callback'])
+                return self.stream
+
+        pa = FakePA()
+        ka = bot.SpeakerKeepAlive(pa, rate=24000)
+        data, flag = pa.stream.cb(None, 2048, None, 0)
+        self.assertEqual(len(data), 4096)
+        ka.close()
+        self.assertEqual(events, [('open', 24000, 1, True), 'start', 'stop', 'close'])
+

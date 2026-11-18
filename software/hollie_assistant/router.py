@@ -8,7 +8,8 @@ FILLER = {'you', 'uh', 'um', 'hmm'}
 STOP = {'stop', 'cancel', 'never mind', 'nevermind', 'be quiet', 'quiet', 'shut up', 'can you stop talking',
         'please stop', 'stop please', 'quiet please', "that's enough", 'shush'}
 NAMES = {'hollie', 'holly'}
-STATUS = {'are you there', 'are you awake', 'status'}
+STATUS = {'are you there', 'are you still there', 'are you awake', 'are you listening', 'can you hear me', 'status'}
+GREETING = {'hey', 'hi', 'ok', 'okay'}
 CALENDAR = ('calendar', 'schedule', 'agenda', 'plans', 'happening today', 'happening tomorrow')
 VISION = ('what do you see', 'what can you see', 'what am i holding', 'look at', "what's this",
           'what is this', 'in front of you', 'how many fingers')
@@ -36,7 +37,10 @@ def route(text):
         return Route('stop', question=question)
     if is_timer_request(t):
         return Route('timer', question=question)
-    if t in STATUS or bare in STATUS:
+    words = bare.split()
+    while words and words[0] in GREETING:  # "Hey Holly, are you listening?"
+        words.pop(0)
+    if t in STATUS or ' '.join(words) in STATUS:
         return Route('status', question=question)
     if any(w in t for w in CALENDAR):
         return Route('calendar', 1 if 'tomorrow' in t.split() else 0, question)

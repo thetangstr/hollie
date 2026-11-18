@@ -47,6 +47,18 @@ class JudgeTests(unittest.TestCase):
             raise TimeoutError
         self.assertEqual(self.j('Is it raining?', True, boom), 'silent')
 
+    def test_follow_up_by_name_is_for_her(self):
+        # the wake-word model can miss a second "Hey Hollie"; the name in the transcript still counts
+        for text in ('Hey Holly, what are the biggest cities in China?', 'Hollie, and tomorrow?', 'OK Holly stop the timer'):
+            self.assertEqual(self.j(text, True), 'answer', text)
+
+    def test_follow_up_name_alone_asks(self):
+        for text in ('Hey Hollie.', 'Holly?', 'Hey Holly, um...'):
+            self.assertEqual(self.j(text, True), 'ask', text)
+
+    def test_follow_up_name_inside_is_not_enough(self):
+        self.assertEqual(self.j('I told Holly already.', True, lambda t, p: False), 'silent')
+
     def test_follow_up_empty(self):
         self.assertEqual(self.j('  ', True), 'silent')
 

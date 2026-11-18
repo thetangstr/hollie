@@ -7,7 +7,8 @@ import os
 from pathlib import Path
 import time
 
-from pipecat.frames.frames import InputAudioRawFrame, TranscriptionFrame
+from pipecat.frames.frames import (BotStartedSpeakingFrame, FunctionCallsStartedFrame, InputAudioRawFrame,
+                                   LLMContextFrame, TranscriptionFrame)
 from pipecat.processors.frame_processor import FrameProcessor
 
 REASONS = ('answered', 'handoff', 'timeout', 'gate_silent', 'gate_ask', 'fast_path')
@@ -28,6 +29,31 @@ class TurnLog:
         fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         with os.fdopen(fd, 'a') as f:
             f.write(json.dumps(line, ensure_ascii=False) + '\n')
+
+
+class AnswerLog(FrameProcessor):
+    """Before the LLM: one turn-log line per answered question, written at Hollie's first sound (the question goes
+    down to the LLM here; tool calls and her speech come back up)."""
+
+    def __init__(self, turns, follow_up, clock=time.monotonic, **kwargs):
+        super().__init__(**kwargs)
+        self.turns, self.follow_up, self.clock = turns, follow_up, clock
+        self.pending = None  # [asked at, follow-up?, question, tool]
+
+    async def process_frame(self, frame, direction):
+        await super().process_frame(frame, direction)
+        if isinstance(frame, LLMContextFrame):
+            messages = frame.context.get_messages()
+            if messages and messages[-1].get('role') == 'user':
+                self.pending = [self.clock(), self.follow_up(), messages[-1].get('content'), None]
+        elif isinstance(frame, FunctionCallsStartedFrame) and self.pending and frame.function_calls:
+            self.pending[3] = frame.function_calls[0].function_name
+        elif isinstance(frame, BotStartedSpeakingFrame) and self.pending:
+            asked, follow_up, text, tool = self.pending
+            self.pending = None
+            self.turns.turn('follow_up' if follow_up else 'woken', tool, f'tool:{tool}' if tool else 'answered',
+                            follow_up, {'llm_to_sound_s': round(self.clock() - asked, 2)}, text=text)
+        await self.push_frame(frame, direction)
 
 
 class RecordOnly(FrameProcessor):

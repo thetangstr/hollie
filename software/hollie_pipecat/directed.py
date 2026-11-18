@@ -20,6 +20,7 @@ MAX_NO_SPEECH, MIN_LOGPROB = 0.6, -1.0  # tuned on the labelled recordings (Task
 CLASSIFY = ("You decide whether speech heard by Hollie, a home robot, was said to her. Reply with one word, yes or no. "
             "Say yes only if the last utterance is a complete question or request for Hollie (a follow-up to the "
             "previous exchange counts). Say no for talk between people, TV or radio, thanks, goodbyes, fragments.")
+NAMED = re.compile(r'^(?:(?:hey|hi|ok|okay) )?(?:hollie|holly)\b ?')  # the wake-word model can miss a second "Hey Hollie"
 
 
 def _plain(text):
@@ -29,6 +30,8 @@ def _plain(text):
 def judge(text, follow_up, no_speech_prob, avg_logprob, previous, classify):
     """'answer', 'silent' (say nothing, keep listening) or 'ask' (say "Yes?")."""
     plain = _plain(text)
+    if follow_up and NAMED.match(plain):  # called by name: as good as the wake word
+        plain, follow_up = NAMED.sub('', plain, 1), False
     if not follow_up:
         return 'ask' if not plain or plain in FILLERS else 'answer'
     if not plain or plain in STT_NOISE or plain in FILLERS:

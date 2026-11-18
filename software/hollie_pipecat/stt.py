@@ -40,6 +40,11 @@ class HollieWhisperMLX(WhisperSTTServiceMLX):
         with wave.open(str(d/f'segment-{time.time_ns()}.wav'), 'wb') as w:
             w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(audio)
 
+    def warm(self):
+        """Load the model now (blocking), so the first question doesn't wait ~2 s for it."""
+        import mlx_whisper
+        mlx_whisper.transcribe(np.zeros(16000, np.float32), path_or_hf_repo=self._settings.model, language=None)
+
     async def run_stt(self, audio):
         try:
             import mlx_whisper

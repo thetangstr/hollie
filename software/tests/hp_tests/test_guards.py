@@ -49,6 +49,20 @@ class HistoryWindowTests(unittest.IsolatedAsyncioTestCase):
         await run_test(w, frames_to_send=[LLMContextFrame(context)])
         self.assertEqual([m['content'] for m in context.get_messages()], ['You are Hollie.', 'new question'])
 
+    async def test_recent_includes_the_answer_just_given(self):
+        # the "said to me?" gate asks for the previous exchange before the next question reaches the LLM
+        now = [100.0]
+        w = HistoryWindow(clock=lambda: now[0])
+        context = LLMContext(messages=[SYS, {'role': 'user', 'content': 'q1'}])
+        await run_test(w, frames_to_send=[LLMContextFrame(context)])
+        self.assertEqual(w.recent(), [])
+        context.add_message({'role': 'assistant', 'content': 'a1'})
+        w.last_at = 101.0
+        now[0] = 105.0
+        self.assertEqual(w.recent(), [('q1', 'a1')])
+        now[0] = 140.0  # past the gap: no memory by the back door
+        self.assertEqual(w.recent(), [])
+
 
 class ClaimGuardTests(unittest.IsolatedAsyncioTestCase):
     async def reply(self, *texts):

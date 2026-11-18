@@ -35,11 +35,14 @@ class HistoryWindow(FrameProcessor):
     def __init__(self, clock=time.monotonic, keep=3, gap_s=30, **kwargs):
         super().__init__(**kwargs)
         self.clock, self.keep, self.gap_s = clock, keep, gap_s
-        self.last_at, self._pairs = None, []
+        self.last_at, self._context = None, None
 
     def recent(self):
-        """The kept (question, answer) pairs, for the cloud brain's note."""
-        return self._pairs
+        """The (question, answer) pairs still in memory right now, the answer just given included: for the cloud
+        brain's note and the "said to me?" gate."""
+        if self._context is None:
+            return []
+        return _pairs(trim_history(self._context.get_messages(), self.clock(), self.last_at, self.keep, self.gap_s))
 
     async def process_frame(self, frame, direction):
         await super().process_frame(frame, direction)
@@ -50,7 +53,7 @@ class HistoryWindow(FrameProcessor):
             if messages and messages[-1].get('role') == 'user':
                 kept = trim_history(messages[:-1], self.clock(), self.last_at, self.keep, self.gap_s)
                 frame.context.set_messages(kept + [messages[-1]])
-                self._pairs = _pairs(kept)
+            self._context = frame.context
         await self.push_frame(frame, direction)
 
 

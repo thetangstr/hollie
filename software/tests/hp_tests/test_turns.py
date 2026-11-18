@@ -63,7 +63,10 @@ class StrategyTests(unittest.IsolatedAsyncioTestCase):
 class StrategyValueTests(unittest.TestCase):
     def test_values_from_settings(self):
         s = PipecatSettings(base=ServiceSettings())
-        self.assertEqual(vad_params(s).stop_secs, 0.25)
+        vp = vad_params(s)
+        self.assertEqual(vp.stop_secs, 0.25)
+        self.assertEqual(vp.min_volume, 0.0)
+        self.assertEqual(vp.confidence, 0.5)
         strategies = turn_strategies(s)
         self.assertIsInstance(strategies.start[0], StopWordStartStrategy)
         self.assertEqual(len(strategies.start), 1)  # no VAD start: speech alone never interrupts her

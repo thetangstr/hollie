@@ -1,6 +1,7 @@
 import unittest
 
-from pipecat.frames.frames import (BotStartedSpeakingFrame, BotStoppedSpeakingFrame, InputAudioRawFrame,
+from pipecat.frames.frames import (BotStartedSpeakingFrame, BotStoppedSpeakingFrame, FunctionCallInProgressFrame,
+                                   FunctionCallResultFrame, InputAudioRawFrame,
                                    InterruptionFrame, OutputAudioRawFrame, UserStartedSpeakingFrame,
                                    UserStoppedSpeakingFrame)
 from pipecat.pipeline.pipeline import Pipeline
@@ -48,6 +49,34 @@ def audio(n, start=0.0):
             for i in range(n)]
 
 
+LOUD = b'\x10\x10' * int(16000 * CHUNK_S)
+
+
+def loud(n, start):
+    return [at(InputAudioRawFrame(audio=LOUD, sample_rate=16000, num_channels=1), round(start + i * CHUNK_S, 6))
+            for i in range(n)]
+
+
+def heard(frames):
+    """Times of the audio that came through as it was (held audio comes through as silence)."""
+    return sorted(f.t for f in frames if isinstance(f, InputAudioRawFrame) and f.audio == LOUD)
+
+
+class Call(FrameProcessor):
+    """Runs frame.call(), in step with the stream (the "said to me?" gate calling WakeGate.hold())."""
+
+    async def process_frame(self, frame, direction):
+        await super().process_frame(frame, direction)
+        if hasattr(frame, 'call'):
+            frame.call()
+        await self.push_frame(frame, direction)
+
+
+def calling(frame, call):
+    frame.call = call
+    return frame
+
+
 def setup(script, state='idle', **kw):
     script.chimes = []
     gate = WakeGate(script.detect, clock=script.clock, on_wake=lambda: script.chimes.append(script.now), **kw)
@@ -83,6 +112,64 @@ class WakeGateTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse([f for f in down if isinstance(f, OutputAudioRawFrame)])
         self.assertEqual(gate.state, 'listening')
         self.assertFalse(gate.follow_up)
+
+    async def test_woken_with_nothing_said_goes_back_to_idle(self):  # a false wake must not leave her listening
+        s = Script(wake_at=[1.0])
+        gate, p = setup(s, listen_s=8.0)
+        down, _ = await send(p, audio(500))  # 0 .. 9.98 s
+        self.assertAlmostEqual(times(down)[-1], 9.0, places=1)
+        self.assertEqual(gate.state, 'idle')
+
+    async def test_woken_stays_listening_while_the_question_is_answered(self):
+        s = Script(wake_at=[1.0])
+        gate, p = setup(s, listen_s=8.0)
+        await send(p, audio(100) + [at(UserStartedSpeakingFrame(), 2.0)] + audio(450, 2.0)
+                   + [at(UserStoppedSpeakingFrame(), 11.0)] + audio(100, 11.0))  # a 9 s question, then 2 s of thinking
+        self.assertEqual(gate.state, 'listening')
+
+    async def test_room_speech_while_she_thinks_is_not_heard(self):  # seen live: it cancelled her answer
+        s = Script()
+        gate, p = setup(s, state='listening', hold_s=8.0)
+        gate.listen_ends = 100.0
+        p = Pipeline([Stamper(s), Call(), gate])
+        frames = loud(50, 0.0)                                             # her question: heard
+        frames[-1] = calling(frames[-1], gate.hold)                         # ... accepted at 0.98 s
+        frames += loud(50, 1.0)                                             # the room talks while she thinks
+        frames += [at(BotStartedSpeakingFrame(), 2.0)] + loud(50, 2.0)      # she speaks: "stop" must get through
+        down, _ = await send(p, frames)
+        got = heard(down)
+        self.assertEqual(len([t for t in got if t < 0.98]), 49)
+        self.assertEqual([t for t in got if 0.98 <= t < 2.0], [])  # from the moment it was accepted
+        self.assertEqual(len([t for t in got if t >= 2.0]), 50)
+        self.assertEqual(len([f for f in down if isinstance(f, InputAudioRawFrame)]), 150)  # silence, not a gap
+
+    async def test_hold_ends_by_itself(self):  # no answer came: she must not stay deaf
+        s = Script()
+        gate, p = setup(s, state='follow_up', hold_s=2.0)
+        gate.window_ends = 100.0
+        gate.hold()
+        down, _ = await send(p, loud(150, 0.0))
+        self.assertAlmostEqual(heard(down)[0], 2.0, places=1)
+
+    async def test_held_while_a_slow_tool_runs(self):  # the bridge line ends, Gemini is still working
+        s = Script()
+        gate, p = setup(s, state='follow_up', hold_s=1.0, follow_up_s=30.0)
+        gate.window_ends = 100.0
+        frames = ([at(FunctionCallInProgressFrame(function_name='ask_big_brain', tool_call_id='c1', arguments={}), 0.0)]
+                  + loud(150, 0.0)
+                  + [at(FunctionCallResultFrame(function_name='ask_big_brain', tool_call_id='c1', arguments={},
+                                                result='x'), 3.0),
+                     at(BotStartedSpeakingFrame(), 3.5), at(BotStoppedSpeakingFrame(), 4.0)] + loud(50, 4.0))
+        down, _ = await send(p, frames)
+        self.assertAlmostEqual(heard(down)[0], 4.0, places=1)
+
+    async def test_wake_word_ends_the_hold(self):
+        s = Script(wake_at=[1.0])
+        gate, p = setup(s, state='listening', hold_s=8.0)
+        gate.listen_ends = 100.0
+        gate.hold()
+        down, _ = await send(p, loud(100, 0.0))
+        self.assertAlmostEqual(heard(down)[0], 1.0, places=1)
 
     async def test_follow_up_opens_after_bot_stops(self):
         s = Script()
@@ -150,3 +237,12 @@ class WakeGateTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(times(down), [1.0, 1.02, 1.04])
         self.assertEqual(gate.state, 'listening')
         self.assertFalse(gate.follow_up)
+
+    async def test_burst_detections_chime_once(self):
+        # openWakeWord often fires every 80 ms across one "Hey Hollie": play one chime and pass the audio through
+        s = Script(wake_at=[1.0, 1.08, 1.16, 1.24, 3.10])
+        gate, p = setup(s, refractory_s=2.0)
+        down, _ = await send(p, audio(15, start=1.0) + audio(2, start=3.10))
+        self.assertEqual(s.chimes, [1.0, 3.10])
+        self.assertIn(1.08, times(down))
+        self.assertIn(1.16, times(down))

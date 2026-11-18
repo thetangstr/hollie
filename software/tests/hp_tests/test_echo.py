@@ -55,11 +55,11 @@ class EchoTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(db(near[echo_part]) - db(out[echo_part]), 15)
         self.assertLess(db(near[person_part]) - db(out[person_part]), 6)
 
-    async def test_no_reference_passes_audio(self):
+    async def test_no_reference_passes_audio_untouched(self):
         aec = EchoCanceller(Reference())
         await aec.start(RATE)
-        audio = (np.ones(320) * 1000).astype(np.int16).tobytes()
-        self.assertEqual(len(await aec.filter(audio)), len(audio))
+        audio = (np.arange(320, dtype=np.int16) * 7 - 500).tobytes()
+        self.assertEqual(await aec.filter(audio), audio)
 
 
 class SpeakerTapTests(unittest.IsolatedAsyncioTestCase):

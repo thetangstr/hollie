@@ -3,11 +3,15 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from pipecat.frames.frames import InputAudioRawFrame, TranscriptionFrame, TTSSpeakFrame
+from pipecat.frames.frames import (BotStartedSpeakingFrame, FunctionCallsStartedFrame, InputAudioRawFrame,
+                                   LLMContextFrame, TranscriptionFrame, TTSSpeakFrame)
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.frame_processor import FrameDirection
+from pipecat.services.llm_service import FunctionCallFromLLM
 from pipecat.tests.utils import run_test
 
 from hollie_assistant.hearing import HearingLog
-from hollie_pipecat.turnlog import RecordOnly, TurnLog
+from hollie_pipecat.turnlog import AnswerLog, RecordOnly, TurnLog
 
 
 def lines(path):
@@ -105,3 +109,47 @@ class SessionRecorderTests(unittest.IsolatedAsyncioTestCase):
         await run_test(rec, frames_to_send=[InputAudioRawFrame(audio=b'\x10\x00' * 320, sample_rate=16000, num_channels=1)])
         rec.close()
         self.assertEqual(list(d.iterdir()), [])
+
+
+class AnswerLogTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.path = Path(tempfile.mkdtemp())/'turns.jsonl'
+        self.now = [10.0]
+        self.follow_up = [False]
+        self.log = AnswerLog(TurnLog(self.path, words=lambda: True), lambda: self.follow_up[0], clock=lambda: self.now[0])
+
+    async def send(self, frame, direction=FrameDirection.DOWNSTREAM):
+        await self.log.process_frame(frame, direction)
+
+    def context(self, text):
+        return LLMContextFrame(LLMContext(messages=[{'role': 'system', 'content': 's'}, {'role': 'user', 'content': text}]))
+
+    async def test_answered_turn_logged_once_at_first_sound(self):
+        self.log.push_frame = lambda frame, direction=FrameDirection.DOWNSTREAM: _done()
+        await self.send(self.context('What is the capital of China?'))
+        self.now[0] = 11.5
+        await self.send(BotStartedSpeakingFrame(), FrameDirection.UPSTREAM)
+        await self.send(BotStartedSpeakingFrame(), FrameDirection.UPSTREAM)  # a second sentence: same turn
+        (line,) = lines(self.path)
+        self.assertEqual((line['route'], line['tool'], line['reason'], line['follow_up'], line['llm_to_sound_s']),
+                         ('woken', None, 'answered', False, 1.5))
+        self.assertEqual(line['text'], 'What is the capital of China?')
+
+    async def test_tool_turn_names_the_tool(self):
+        self.log.push_frame = lambda frame, direction=FrameDirection.DOWNSTREAM: _done()
+        self.follow_up[0] = True
+        await self.send(self.context('and the kitchen light'))
+        call = FunctionCallFromLLM(function_name='control_home', tool_call_id='c1', arguments={}, context=None)
+        await self.send(FunctionCallsStartedFrame(function_calls=[call]), FrameDirection.UPSTREAM)
+        await self.send(BotStartedSpeakingFrame(), FrameDirection.UPSTREAM)
+        (line,) = lines(self.path)
+        self.assertEqual((line['route'], line['tool'], line['reason']), ('follow_up', 'control_home', 'tool:control_home'))
+
+    async def test_speech_without_a_question_is_not_a_turn(self):
+        self.log.push_frame = lambda frame, direction=FrameDirection.DOWNSTREAM: _done()
+        await self.send(BotStartedSpeakingFrame(), FrameDirection.UPSTREAM)  # a timer going off, "Yes?"
+        self.assertFalse(self.path.exists())
+
+
+async def _done():
+    return None

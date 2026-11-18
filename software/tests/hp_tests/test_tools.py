@@ -51,7 +51,7 @@ class PromptTests(unittest.TestCase):
         self.assertNotIn('control_home', names(None))
         self.assertNotIn('control_home', names(FakeHouse(ready=False)))
         self.assertIn('control_home', names(FakeHouse()))
-        self.assertEqual(set(names(None)), {'get_calendar', 'look', 'ask_big_brain'})
+        self.assertEqual(set(names(None)), {'get_calendar', 'get_weather', 'look', 'ask_big_brain'})
 
 
 class HomeTests(unittest.TestCase):
@@ -97,6 +97,15 @@ class CalendarTests(unittest.TestCase):
         calendar_context(cal, self.settings, 'today', 40, self.today)
         calendar_context(cal, self.settings, 'today', 0, self.today)
         self.assertEqual([a[2] for a in cal.asked], [14, 1])
+
+    def test_busy_calendar_asks_for_a_summary(self):  # heard live: seven days read out event by event
+        few = calendar_context(FakeCalendar([event(i) for i in range(3)]), self.settings, 'today', 1, self.today)
+        many = calendar_context(FakeCalendar([event(i) for i in range(4)]), self.settings, 'today', 7, self.today)
+        self.assertNotIn('do not read them all out', few)
+        self.assertIn('do not read them all out', many)
+        full = calendar_context(FakeCalendar([event(i) for i in range(4)]), self.settings, 'today', 7, self.today, True)
+        self.assertNotIn('do not read them all out', full)
+        self.assertIn('day by day', full)
 
     def test_calendar_context_size(self):
         text = calendar_context(FakeCalendar([event(i) for i in range(100)]), self.settings, 'today', 14, self.today)
@@ -167,3 +176,29 @@ class RegisterTests(unittest.IsolatedAsyncioTestCase):
         p = Params(llm, {'start': 'today'}, "what's on today")
         await llm.handlers['get_calendar'](p)
         self.assertEqual(p.results[0][0], PHRASES['calendar_unset'])
+
+    async def test_weather_for_home_and_for_a_named_place(self):
+        from unittest import mock
+        from hollie_pipecat import tools
+        asked = []
+
+        def fake(place, fetch, today, cache):
+            asked.append(place)
+            return f'Weather for {place}.'
+        llm = FakeLLM()
+        with mock.patch.object(tools, 'weather_context', fake):
+            tools.register_fast_tools(llm, None, None, ServiceSettings(home_location='Springfield, Illinois'),
+                                      follow_up=lambda: False)
+            for args in ({}, {'place': 'home'}, {'place': 'Tomorrow'}, {'place': 'Tokyo'}, {'place': 'Tokyo'}):
+                p = Params(llm, args, 'weather?')
+                await llm.handlers['get_weather'](p)
+        self.assertEqual(asked, ['Springfield, Illinois', 'Tokyo'])  # home asked once (kept ten minutes), Tokyo once
+        self.assertEqual(p.results[0][0], 'Weather for Tokyo.')
+
+    async def test_weather_without_a_home(self):
+        from hollie_pipecat.tools import register_fast_tools
+        llm = FakeLLM()
+        register_fast_tools(llm, None, None, ServiceSettings(), follow_up=lambda: False)
+        p = Params(llm, {}, 'weather?')
+        await llm.handlers['get_weather'](p)
+        self.assertIn("don't know where home is", p.results[0][0])

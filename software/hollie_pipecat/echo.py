@@ -20,20 +20,32 @@ BLOCK = RATE // 100  # AEC3 works on 10 ms
 class Reference:
     """What the speaker has played, oldest first, at 16 kHz mono int16. Read in step with the microphone."""
 
-    def __init__(self, capacity_s=2.0):
+    def __init__(self, capacity_s=2.0, tail_s=1.5):
         self.capacity = int(capacity_s * RATE) * 2
+        self.tail_samples = int(tail_s * RATE)
         self.buffer = bytearray()
+        self.tail = 0
+
+    @property
+    def active(self):
+        return bool(self.buffer) or self.tail > 0
 
     def write(self, pcm):
-        self.buffer += pcm
-        if len(self.buffer) > self.capacity:
-            del self.buffer[:len(self.buffer) - self.capacity]
+        if any(pcm):
+            self.tail = self.tail_samples
+        if self.active:
+            self.buffer += pcm
+            if len(self.buffer) > self.capacity:
+                del self.buffer[:len(self.buffer) - self.capacity]
 
     def read(self, n):
         """n samples; silence where nothing was played."""
         out = bytes(self.buffer[:2 * n])
         del self.buffer[:2 * n]
-        return out + b'\x00\x00' * (n - len(out) // 2)
+        pad = n - len(out) // 2
+        if pad > 0 and self.tail > 0:
+            self.tail = max(0, self.tail - pad)
+        return out + b'\x00\x00' * pad
 
 
 class SpeakerTap(FrameProcessor):
@@ -71,8 +83,11 @@ class EchoCanceller(BaseAudioFilter):
         pass
 
     async def filter(self, audio):
-        """Cancel the echo in whole 10 ms blocks; a partial block waits for the next call (output length may lag by
-        under 10 ms)."""
+        """Cancel the echo in whole 10 ms blocks while Hollie speaks (plus echo tail); while she is silent, pass raw
+        microphone audio untouched so wake detection and speech-to-text see no AEC attenuation."""
+        if not self.reference.active:
+            out, self.pending = self.pending + audio, b''
+            return out
         data = self.pending + audio
         whole = len(data) - len(data) % (2 * BLOCK)
         self.pending = data[whole:]

@@ -27,6 +27,27 @@ class LangTests(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_MODELS, 'Kokoro model files not on this machine')
+class SpokenTextTests(unittest.TestCase):
+    def test_chinese_name_inside_an_english_sentence_gets_the_chinese_voice(self):
+        # heard live 2026-11-18: the English voice read each character as "Chinese letter"
+        plan = voice_plan('A dental appointment for 小明 at 5 PM.', 'af_heart', 'zf_xiaobei')
+        self.assertEqual(plan, [('A dental appointment for', 'af_heart', 'en-us'), ('小明', 'zf_xiaobei', 'cmn'),
+                                ('at 5 PM.', 'af_heart', 'en-us')])
+
+    def test_mostly_chinese_sentence_stays_whole(self):
+        self.assertEqual(voice_plan('我想去 Costco 买东西。', 'af_heart', 'zf_xiaobei'),
+                         [('我想去 Costco 买东西。', 'zf_xiaobei', 'cmn')])
+
+    def test_markdown_is_not_read_aloud(self):
+        from hollie_pipecat.voice import spoken
+        self.assertEqual(spoken('- **Thursday, Nov 19:** piano lesson.'), 'Thursday, Nov 19: piano lesson.')
+        self.assertEqual(spoken('1. `Soccer` at _four_'), 'Soccer at four')
+        self.assertEqual(spoken('# Today'), 'Today')
+        self.assertEqual(spoken('It is 3 * 4.'), 'It is 3 * 4.')
+        self.assertEqual(spoken('**'), '')
+
+
+@unittest.skipUnless(HAVE_MODELS, 'Kokoro model files not on this machine')
 class BilingualTTSTests(unittest.IsolatedAsyncioTestCase):
     def make(self):
         from hollie_pipecat.voice import BilingualTTS
@@ -53,3 +74,21 @@ class BilingualTTSTests(unittest.IsolatedAsyncioTestCase):
         cache = prerender(self.make(), ['Yes?', '让我想一想。'])
         self.assertEqual(set(cache), {'Yes?', '让我想一想。'})
         self.assertTrue(all(len(pcm) > 1000 for pcm in cache.values()))
+
+
+@unittest.skipUnless(HAVE_MODELS, 'Kokoro model files not on this machine')
+class ReadyLineTests(unittest.IsolatedAsyncioTestCase):
+    async def test_ready_line_is_not_synthesized_again(self):
+        from pipecat.frames.frames import TTSSpeakFrame
+        from pipecat.tests.utils import SleepFrame, run_test
+        from hollie_pipecat.voice import BilingualTTS, prerender
+        tts = BilingualTTS(str(MODELS/'kokoro-v1.0.int8.onnx'), str(MODELS/'voices-v1.0.bin'),
+                           voice_en='af_heart', voice_zh='zf_xiaobei')
+        tts.ready = prerender(tts, ["I'm here and listening."])
+
+        def never(*a, **k):
+            raise AssertionError('synthesized a ready line')
+        tts._kokoro.create_stream = never
+        down, _ = await run_test(tts, frames_to_send=[TTSSpeakFrame("I'm here and listening."), SleepFrame(sleep=1)])
+        audio = b''.join(f.audio for f in down if isinstance(f, TTSAudioRawFrame))
+        self.assertGreater(len(audio), 24000)  # over half a second of speech

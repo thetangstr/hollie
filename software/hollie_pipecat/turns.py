@@ -47,7 +47,9 @@ class StopWordStartStrategy(BaseUserTurnStartStrategy):
 
 
 def vad_params(settings):
-    return VADParams(stop_secs=settings.vad_stop_s)
+    # Real speech in the room measures 0.11-0.14 on Pipecat's smoothed_volume scale (Silero confidence 0.75-1.00),
+    # so Pipecat's default min_volume=0.6 dropped normal-distance speech. Match the old service's Silero threshold 0.5.
+    return VADParams(confidence=0.5, stop_secs=settings.vad_stop_s, min_volume=0.0)
 
 
 def turn_strategies(settings):
