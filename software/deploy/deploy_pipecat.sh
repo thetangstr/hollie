@@ -27,10 +27,15 @@ if [ "$MODE" = rollback ]; then
     U=$(id -u)
     test -f ~/Library/LaunchAgents/com.hollie.voice.plist
     launchctl bootout gui/$U/com.hollie.pipecat 2>/dev/null || true
-    launchctl disable gui/$U/com.hollie.pipecat  # only one of the two may start at login
-    launchctl enable gui/$U/com.hollie.voice
     sleep 1
-    launchctl bootstrap gui/$U ~/Library/LaunchAgents/com.hollie.voice.plist
+    launchctl enable gui/$U/com.hollie.voice
+    if launchctl bootstrap gui/$U ~/Library/LaunchAgents/com.hollie.voice.plist; then
+      launchctl disable gui/$U/com.hollie.pipecat  # only one of the two may start at login
+    else  # never leave the house with no Hollie: put the new one back
+      echo "old service did not start; restarting com.hollie.pipecat" >&2
+      launchctl bootstrap gui/$U ~/Library/LaunchAgents/com.hollie.pipecat.plist
+      exit 1
+    fi
     sleep 3
     launchctl print gui/$U/com.hollie.voice | grep -E "^\s+(state|pid|last exit code) ="'
   exit 0
@@ -44,7 +49,9 @@ rsync -a --delete --exclude '__pycache__' \
 rsync -a --delete --exclude '__pycache__' --exclude 'local' \
   "$HERE/tools" "$HOST:hollie-pipecat/"
 scp -q "$HERE/deploy/com.hollie.pipecat.plist" "$HOST:Library/LaunchAgents/com.hollie.pipecat.plist"
-ssh -o BatchMode=yes "$HOST" '/usr/bin/plutil -lint -s ~/Library/LaunchAgents/com.hollie.pipecat.plist'
+ssh -o BatchMode=yes "$HOST" '/usr/bin/plutil -lint -s ~/Library/LaunchAgents/com.hollie.pipecat.plist
+  # installed but not the running one: it must not start at the next login beside com.hollie.voice
+  U=$(id -u); launchctl print gui/$U/com.hollie.pipecat >/dev/null 2>&1 || launchctl disable gui/$U/com.hollie.pipecat'
 
 if [ "$MODE" = switch ]; then
   ssh -o BatchMode=yes "$HOST" '
@@ -53,10 +60,17 @@ if [ "$MODE" = switch ]; then
     test -f ~/Library/LaunchAgents/com.hollie.pipecat.plist
     launchctl bootout gui/$U/com.hollie.voice 2>/dev/null || true
     launchctl bootout gui/$U/com.hollie.pipecat 2>/dev/null || true
-    launchctl disable gui/$U/com.hollie.voice  # only one of the two may start at login
-    launchctl enable gui/$U/com.hollie.pipecat
     sleep 1
-    launchctl bootstrap gui/$U ~/Library/LaunchAgents/com.hollie.pipecat.plist
+    launchctl enable gui/$U/com.hollie.pipecat
+    if launchctl bootstrap gui/$U ~/Library/LaunchAgents/com.hollie.pipecat.plist; then
+      launchctl disable gui/$U/com.hollie.voice  # only one of the two may start at login
+    else  # never leave the house with no Hollie: put the old one back
+      echo "new service did not start; restarting com.hollie.voice" >&2
+      launchctl disable gui/$U/com.hollie.pipecat
+      launchctl enable gui/$U/com.hollie.voice
+      launchctl bootstrap gui/$U ~/Library/LaunchAgents/com.hollie.voice.plist
+      exit 1
+    fi
     sleep 3
     launchctl print gui/$U/com.hollie.pipecat | grep -E "^\s+(state|pid|last exit code) ="'
 fi

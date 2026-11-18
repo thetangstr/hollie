@@ -49,6 +49,15 @@ class DeployTests(unittest.TestCase):
         self.assertIn('com.hollie.pipecat.plist', calls)
         self.assertNotIn('launchctl bootstrap', calls)
         self.assertNotIn('launchctl bootout', calls)
+        # review: an installed-but-idle plist would start at the next login beside the old service
+        self.assertIn('|| launchctl disable gui/$U/com.hollie.pipecat', calls)
+
+    def test_a_failed_start_puts_the_other_service_back(self):
+        for flag, back in (('--switch', 'com.hollie.voice.plist'), ('--rollback', 'com.hollie.pipecat.plist')):
+            res, calls = self._run_with_fakes(flag)
+            start = calls.find('if launchctl bootstrap')
+            self.assertGreaterEqual(start, 0, calls)
+            self.assertIn(f'bootstrap gui/$U ~/Library/LaunchAgents/{back}', calls[calls.find('else', start):])
 
     def test_switch_stops_voice_then_starts_pipecat(self):
         res, calls = self._run_with_fakes('--switch')

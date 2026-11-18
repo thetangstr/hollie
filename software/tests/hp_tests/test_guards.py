@@ -63,6 +63,16 @@ class HistoryWindowTests(unittest.IsolatedAsyncioTestCase):
         now[0] = 140.0  # past the gap: no memory by the back door
         self.assertEqual(w.recent(), [])
 
+    def test_tool_results_are_not_what_hollie_said(self):
+        # review 2026-11-18: the raw calendar lines were paired as her answer and could be sent on to the cloud
+        from hollie_pipecat.guards import _pairs
+        msgs = [{'role': 'user', 'content': "What's on tomorrow?"},
+                {'role': 'assistant', 'content': '', 'tool_calls': [{'id': 'c1'}]},
+                {'role': 'tool', 'tool_call_id': 'c1', 'content': 'Calendar events ... 9:00 Dentist'},
+                {'role': 'assistant', 'content': 'You have the dentist at nine.'}]
+        self.assertEqual(_pairs(msgs), [("What's on tomorrow?", 'You have the dentist at nine.')])
+        self.assertEqual(_pairs(msgs[:3]), [])
+
 
 class ClaimGuardTests(unittest.IsolatedAsyncioTestCase):
     async def reply(self, *texts):

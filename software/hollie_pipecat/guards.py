@@ -62,7 +62,8 @@ def _pairs(messages):
     for m in messages:
         if m.get('role') == 'user':
             question = m.get('content')
-        elif m.get('role') in ('assistant', 'tool') and m.get('content') and question is not None:
+        elif (m.get('role') == 'assistant' and isinstance(m.get('content'), str) and m['content']
+              and question is not None):  # her own words only: a tool's raw result (calendar lines) is not an answer
             out.append((question, m['content']))
             question = None
     return out

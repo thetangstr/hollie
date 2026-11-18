@@ -18,6 +18,7 @@ class PipecatSettings:
     voice_zh: str = 'zf_xiaobei'
     echo_cancel: bool = True        # off only to compare (barge-in needs it)
     aec_delay_ms: int = 0           # speaker-to-mic delay hint for echo cancellation, measured on the M1
+    studio_wait_s: float = 4.0      # no words or tool call from the Studio by then: the cloud answers (p90 was 2.1 s)
 
     def __post_init__(self):
         self.voice_en = self.voice_en or self.base.voice
@@ -27,6 +28,7 @@ class PipecatSettings:
         if not 1 <= self.turn_fallback_s <= 10: raise ConfigError('pipecat.turn_fallback_s must be 1..10.')
         if not 10 <= self.turn_cap_s <= 120: raise ConfigError('pipecat.turn_cap_s must be 10..120.')
         if not self.stt_model: raise ConfigError('pipecat.stt_model must be set.')
+        if not 1 <= self.studio_wait_s <= 10: raise ConfigError('pipecat.studio_wait_s must be 1..10.')
         if not 0 <= self.aec_delay_ms <= 500: raise ConfigError('pipecat.aec_delay_ms must be 0..500.')
         return self
 

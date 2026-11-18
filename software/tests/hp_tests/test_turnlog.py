@@ -102,6 +102,25 @@ class SessionRecorderTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('UserStartedSpeakingFrame', events)
         self.assertIn('"mic_s"', events)
 
+    async def test_recording_stops_when_the_test_session_ends(self):  # review: speaker audio kept being written
+        import wave
+        from hollie_pipecat.turnlog import SessionRecorder
+        d, on = Path(tempfile.mkdtemp()), [True]
+        rec = SessionRecorder(d, enabled=lambda: on[0], clock=iter(range(100)).__next__)
+        chunk = InputAudioRawFrame(audio=b'\x10\x00' * 320, sample_rate=16000, num_channels=1)
+        rec.push_frame = _swallow
+        await rec.process_frame(chunk, FrameDirection.DOWNSTREAM)
+        rec.write_speaker(b'\x10\x00' * 320)
+        on[0] = False
+        rec.write_speaker(b'\x10\x00' * 320)   # Hollie speaking after the session ended
+        rec.event('wake')
+        await rec.process_frame(chunk, FrameDirection.DOWNSTREAM)
+        self.assertIsNone(rec.speaker)
+        (speaker,) = d.glob('session-*/speaker.wav')
+        with wave.open(str(speaker)) as w:
+            self.assertEqual(w.getnframes(), 320)
+        self.assertNotIn('wake', (speaker.parent/'events.jsonl').read_text())
+
     async def test_nothing_written_normally(self):
         from hollie_pipecat.turnlog import SessionRecorder
         d = Path(tempfile.mkdtemp())
@@ -149,6 +168,10 @@ class AnswerLogTests(unittest.IsolatedAsyncioTestCase):
         self.log.push_frame = lambda frame, direction=FrameDirection.DOWNSTREAM: _done()
         await self.send(BotStartedSpeakingFrame(), FrameDirection.UPSTREAM)  # a timer going off, "Yes?"
         self.assertFalse(self.path.exists())
+
+
+async def _swallow(frame, direction=FrameDirection.DOWNSTREAM):
+    return None
 
 
 async def _done():

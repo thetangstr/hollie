@@ -56,6 +56,10 @@ class JudgeTests(unittest.TestCase):
         for text in ('Hey Hollie.', 'Holly?', 'Hey Holly, um...'):
             self.assertEqual(self.j(text, True), 'ask', text)
 
+    def test_talk_about_someone_called_holly_is_not_for_her(self):
+        for text in ("Holly's mum is picking them up at three.", 'Holly said she would call back.'):
+            self.assertEqual(self.j(text, True, lambda t, p: False), 'silent', text)
+
     def test_follow_up_name_inside_is_not_enough(self):
         self.assertEqual(self.j('I told Holly already.', True, lambda t, p: False), 'silent')
 
@@ -87,6 +91,36 @@ class GateTests(unittest.IsolatedAsyncioTestCase):
         gate = DirectedGate(follow_up=lambda: False, classify=never, last_exchange=lambda: None)
         down, _ = await run_test(gate, frames_to_send=[TranscriptionFrame('Whales.', '', '')])
         self.assertEqual([f.text for f in down if isinstance(f, TranscriptionFrame)], ['Whales.'])
+
+    async def test_stop_always_passes_in_follow_up(self):  # review: the classifier could swallow "stop"
+        for text in ('Stop.', '停', 'Hollie, stop talking'):
+            gate = DirectedGate(follow_up=lambda: True, classify=never, last_exchange=lambda: None)
+            holds = []
+            gate.on_verdict = lambda verdict, t: holds.append(verdict)
+            down, _ = await run_test(gate, frames_to_send=[TranscriptionFrame(text, '', '')])
+            self.assertEqual([f.text for f in down if isinstance(f, TranscriptionFrame)], [text])
+            self.assertEqual(holds, [])  # nothing will be spoken: the room must not be held
+
+    async def test_while_she_speaks_only_stop_gets_through(self):
+        from pipecat.frames.frames import BotStartedSpeakingFrame, BotStoppedSpeakingFrame
+        gate = DirectedGate(follow_up=lambda: False, classify=never, last_exchange=lambda: None)
+        seen = []
+        gate.on_verdict = lambda verdict, t: seen.append(t)
+        from pipecat.tests.utils import SleepFrame
+        frames = [BotStartedSpeakingFrame(), TranscriptionFrame('yeah', '', ''),
+                  TranscriptionFrame('set a timer for an hour', '', ''), TranscriptionFrame('stop', '', ''),
+                  BotStoppedSpeakingFrame(), TranscriptionFrame('Whales.', '', '')]
+        down, _ = await run_test(gate, frames_to_send=[x for f in frames for x in (f, SleepFrame(sleep=0.02))])
+        self.assertEqual([f.text for f in down if isinstance(f, TranscriptionFrame)], ['stop', 'Whales.'])
+        self.assertFalse([f for f in down if isinstance(f, TTSSpeakFrame)])  # no "Yes?" to an overheard "yeah"
+        self.assertEqual(seen, ['Whales.'])
+
+    async def test_turn_remembers_whether_it_was_woken(self):  # review: tools read the live flag, which can change
+        live = [True]
+        gate = DirectedGate(follow_up=lambda: live[0], classify=lambda t, p: True, last_exchange=lambda: None)
+        await run_test(gate, frames_to_send=[TranscriptionFrame('Turn the heat up.', '', '')])
+        live[0] = False  # someone says the wake word while the model is thinking
+        self.assertTrue(gate.turn_follow_up)
 
 
 class ClassifierTests(unittest.TestCase):

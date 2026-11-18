@@ -100,6 +100,27 @@ class WarmBrainTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([f.name for f in context.tools.standard_tools], ['get_calendar', 'get_weather', 'look', 'ask_big_brain'])
 
 
+class LogPolicyTests(unittest.TestCase):
+    def record(self, name, level, message='the family said something'):
+        return {'name': name, 'level': type('L', (), {'no': level})(), 'message': message}
+
+    def test_normal_mode_keeps_words_out(self):  # review: the level was fixed at start; some warnings carry words
+        keep, fmt = bot.log_policy(lambda: False)
+        self.assertFalse(keep(self.record('pipecat.services.openai.base_llm', 10)))
+        self.assertTrue(keep(self.record('pipecat.services.openai.base_llm', 30)))
+        self.assertNotIn('{message}', fmt(self.record('pipecat.services.openai.base_llm', 30)))
+        self.assertIn('{message}', fmt(self.record('hollie_pipecat.stt', 30)))
+
+    def test_test_sessions_log_everything_and_it_can_change_while_running(self):
+        on = [True]
+        keep, fmt = bot.log_policy(lambda: on[0])
+        rec = self.record('pipecat.services.openai.base_llm', 10)
+        self.assertTrue(keep(rec))
+        self.assertIn('{message}', fmt(rec))
+        on[0] = False
+        self.assertFalse(keep(rec))
+
+
 class ToolSchemaTests(unittest.TestCase):
     def test_openai_dicts_become_function_schemas(self):
         from hollie_pipecat.brain import TOOLS

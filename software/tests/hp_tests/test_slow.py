@@ -47,6 +47,11 @@ class CloudTests(unittest.TestCase):
         self.assertEqual(cloud(b).answer('Tell me about whales', False, threading.Event()), 'Whales are mammals.')
         self.assertIsNone(b.asked[0][1])
 
+    def test_cloud_cannot_claim_a_house_action(self):  # review: cloud replies skipped the claim guard
+        said = cloud(FakeBrain("Done, I've turned off the kitchen lights.")).answer('turn off the kitchen lights',
+                                                                                 False, threading.Event())
+        self.assertEqual(said, PHRASES['home_unclear'])
+
     def test_usage_closed(self):
         b = FakeBrain()
         self.assertEqual(cloud(b, FakeUsage(False)).answer('q', False, threading.Event()), PHRASES['reserve'])
@@ -142,13 +147,15 @@ class HangingLLM(FrameProcessor):
     async def process_frame(self, frame, direction):
         await super().process_frame(frame, direction)
         if isinstance(frame, LLMContextFrame):
+            self.runs = getattr(self, 'runs', 0) + 1
+            await self.push_frame(LLMFullResponseStartFrame())  # as the real service does, before it even asks
             if self.behaviour == 'error':
                 await self.push_frame(ErrorFrame('connection refused'), FrameDirection.UPSTREAM)
             elif self.behaviour == 'answer':
-                await self.push_frame(LLMFullResponseStartFrame())
+                await self.push_frame(LLMTextFrame('Paris.'))
             elif self.behaviour == 'late':
                 await asyncio.sleep(0.3)
-                for f in (LLMFullResponseStartFrame(), LLMTextFrame('late answer'), LLMFullResponseEndFrame()):
+                for f in (LLMTextFrame('late answer'), LLMFullResponseEndFrame()):
                     await self.push_frame(f)
             return
         await self.push_frame(frame, direction)
@@ -181,6 +188,25 @@ class WatchTests(unittest.IsolatedAsyncioTestCase):
     async def test_studio_answers(self):
         said, spoken, watch = await self.run_watch('answer')
         self.assertEqual((said, spoken), ([], []))
+
+    async def test_hang_after_a_tool_result_goes_to_cloud_too(self):
+        # after get_calendar or get_weather, Pipecat sends the context back up to the model for the wording
+        said, spoken = [], []
+
+        async def answer(question):
+            said.append(question)
+            return 'From the cloud.'
+
+        async def push(frame, direction=FrameDirection.DOWNSTREAM):
+            if isinstance(frame, TTSSpeakFrame):
+                spoken.append(frame.text)
+        watch = StudioWatch(answer, timeout_s=0.1)
+        watch.after.push_frame = push
+        context = LLMContext(messages=[{'role': 'user', 'content': 'Is it raining?'}])
+        await watch.after.process_frame(LLMContextFrame(context), FrameDirection.UPSTREAM)
+        await asyncio.sleep(0.3)
+        self.assertEqual(said, ['Is it raining?'])
+        self.assertEqual(spoken, [BRIDGE['en'], 'From the cloud.'])
 
     async def test_late_studio_answer_is_dropped(self):
         watch = StudioWatch(lambda q: asyncio.sleep(0, 'From the cloud.'), timeout_s=0.2)

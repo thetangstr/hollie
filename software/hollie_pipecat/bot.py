@@ -156,6 +156,20 @@ def warm_context(house):
                       tools=to_tools_schema(tool_schemas(house)))
 
 
+def log_policy(debug):
+    """(filter, format) for Pipecat's log lines. Normal use: INFO and up, and Pipecat's own messages are left out
+    (some carry what people said or tool arguments) - only where and how bad. Test sessions (checked per line, so
+    ending one takes effect at once): everything."""
+    def keep(record):
+        return debug() or record['level'].no >= 20
+
+    def fmt(record):
+        words = debug() or not record['name'].startswith('pipecat')
+        return '{time:YYYY-MM-DD HH:mm:ss.SSS} | {level: <8} | {name}:{function}:{line}' + (
+            ' - {message}\n' if words else '\n')
+    return keep, fmt
+
+
 def play_chime(popen=subprocess.Popen):
     """The wake chime, played beside the pipeline (not as Hollie's speech). It is not put in the echo reference:
     afplay starts a little late, and the misaligned canceller then suppressed the first words of the question."""
@@ -304,12 +318,16 @@ async def run(settings):  # pragma: no cover - the live service; parts are teste
     llm = OpenAILLMService(api_key=b.fast_brain_token or 'none', base_url=b.fast_brain_url.rstrip('/') + '/v1',
                            settings=OpenAILLMService.Settings(model='default_model', temperature=0, max_tokens=320))
     follow_up = lambda: gate.follow_up  # noqa: E731
-    register_fast_tools(llm, house, calendar, b, follow_up)
+    directed = DirectedGate(follow_up, studio_classifier(b.fast_brain_url, b.fast_brain_token),
+                            lambda: (history.recent() or [None])[-1])
+    # tools go by whether the turn they answer was woken, not by the gate's flag when they happen to run
+    turn_follow_up = lambda: directed.turn_follow_up  # noqa: E731
+    register_fast_tools(llm, house, calendar, b, turn_follow_up)
 
     async def say(text):
         await llm.push_frame(TTSSpeakFrame(text))
-    register_slow_tools(llm, cloud, follow_up, say)
-    watch = StudioWatch(lambda q: ask_cloud(cloud, q, False), timeout_s=b.fast_brain_total_s)
+    register_slow_tools(llm, cloud, turn_follow_up, say)
+    watch = StudioWatch(lambda q: ask_cloud(cloud, q, False), timeout_s=settings.studio_wait_s)
 
     context = LLMContext(messages=[{'role': 'system', 'content': SYSTEM}])
     aggregators = LLMContextAggregatorPair(context, user_params=LLMUserAggregatorParams(
@@ -322,9 +340,8 @@ async def run(settings):  # pragma: no cover - the live service; parts are teste
     parts = Parts(
         transport_in=transport.input(), recorder=recorder, gate=gate, stt=stt,
         record_only=RecordOnly(b.state_dir/'record-only', hearing, active=lambda: gate.state != 'idle'),
-        directed=DirectedGate(follow_up, studio_classifier(b.fast_brain_url, b.fast_brain_token),
-                              lambda: (history.recent() or [None])[-1]),
-        fast_paths=FastPaths(timer), user_agg=aggregators.user(), history=history, answers=AnswerLog(turns, follow_up),
+        directed=directed,
+        fast_paths=FastPaths(timer), user_agg=aggregators.user(), history=history, answers=AnswerLog(turns, turn_follow_up),
         tools=LiveTools(lambda: tool_schemas(house)), watch=watch, llm=llm, claim=ClaimGuard(),
         tts=BilingualTTS(str(b.home/'models/kokoro-v1.0.int8.onnx'), str(b.home/'models/voices-v1.0.bin'),
                          voice_en=settings.voice_en, voice_zh=settings.voice_zh, speed=b.voice_speed),
@@ -355,13 +372,14 @@ async def run(settings):  # pragma: no cover - the live service; parts are teste
             await asyncio.sleep(0.5)
             watchdog.check()
             try:
-                b.listen_request.unlink()  # a recording session or a check asked her to listen
-                gate.request_listen()
-            except FileNotFoundError:
-                pass
-            due = timer.due_message()
-            if due:
-                await task.queue_frames([TTSSpeakFrame(due)])
+                if b.listen_request.exists():  # a recording session or a check asked her to listen
+                    b.listen_request.unlink()
+                    gate.request_listen()
+                due = timer.due_message()
+                if due:
+                    await task.queue_frames([TTSSpeakFrame(due)])
+            except Exception as exc:  # a full disk must not end the watchdog and the timer with it
+                log.info('background step failed: %s', type(exc).__name__)
     loop_task = asyncio.get_running_loop().create_task(background())
     log.info('started wake=%s stt=%s', ','.join(b.wake_names), settings.stt_model)
     try:
@@ -381,8 +399,8 @@ def main():  # pragma: no cover
                                     Path.home()/'hollie-pipecat/pipecat.json')
     from loguru import logger
     logger.remove()  # Pipecat's DEBUG lines include what people said: only in test sessions
-    debug = settings.base.debug_hearing or (settings.base.state_dir/'record-only').exists()
-    logger.add(sys.stderr, level='DEBUG' if debug else 'INFO')
+    keep, fmt = log_policy(lambda: settings.base.debug_hearing or (settings.base.state_dir/'record-only').exists())
+    logger.add(sys.stderr, level='DEBUG', filter=keep, format=fmt)
     asyncio.run(run(settings))
 
 

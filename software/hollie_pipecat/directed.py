@@ -7,20 +7,25 @@ import json
 import re
 from urllib.request import Request
 
-from pipecat.frames.frames import TranscriptionFrame, TTSSpeakFrame
+from pipecat.frames.frames import (BotStartedSpeakingFrame, BotStoppedSpeakingFrame, TranscriptionFrame,
+                                   TTSSpeakFrame)
 from pipecat.processors.frame_processor import FrameProcessor
 
 from hollie_assistant.fast_brain import FastBrain
+from hollie_assistant.router import route
 from hollie_assistant.service import STT_NOISE
 
 from .stt import stt_confidence
+from .turns import is_stop
 
 FILLERS = {'um', 'uh', 'umm', 'hmm', 'so', 'yeah', 'yeah so', 'well', 'er', 'ah', 'oh', 'and', '嗯', '呃', '那个'}
 MAX_NO_SPEECH, MIN_LOGPROB = 0.6, -1.0  # tuned on the labelled recordings (Task 13)
 CLASSIFY = ("You decide whether speech heard by Hollie, a home robot, was said to her. Reply with one word, yes or no. "
             "Say yes only if the last utterance is a complete question or request for Hollie (a follow-up to the "
             "previous exchange counts). Say no for talk between people, TV or radio, thanks, goodbyes, fragments.")
-NAMED = re.compile(r'^(?:(?:hey|hi|ok|okay) )?(?:hollie|holly)\b ?')  # the wake-word model can miss a second "Hey Hollie"
+# The wake-word model can miss a second "Hey Hollie": a greeting plus her name, or her name and a pause, at the start
+# of the transcript counts. ("Holly's mum is picking them up" does not.)
+NAMED = re.compile(r"^\W*(?:(?:hey|hi|ok|okay)\W+(?:hollie|holly)\b|(?:hollie|holly)\s*[,.!?，。！？])\W*", re.I)
 
 
 def _plain(text):
@@ -30,8 +35,8 @@ def _plain(text):
 def judge(text, follow_up, no_speech_prob, avg_logprob, previous, classify):
     """'answer', 'silent' (say nothing, keep listening) or 'ask' (say "Yes?")."""
     plain = _plain(text)
-    if follow_up and NAMED.match(plain):  # called by name: as good as the wake word
-        plain, follow_up = NAMED.sub('', plain, 1), False
+    if follow_up and NAMED.match(text):  # called by name: as good as the wake word
+        plain, follow_up = _plain(NAMED.sub('', text, 1)), False
     if not follow_up:
         return 'ask' if not plain or plain in FILLERS else 'answer'
     if not plain or plain in STT_NOISE or plain in FILLERS:
@@ -69,13 +74,22 @@ class DirectedGate(FrameProcessor):
         super().__init__(**kwargs)
         self.follow_up, self.classify, self.last_exchange = follow_up, classify, last_exchange
         self.last_verdict = None
+        self.speaking = False
+        self.turn_follow_up = False  # whether the turn being answered came without the wake word (tools read this)
         self.on_verdict = None  # optional (verdict, text) callback: the turn log records silenced and asked turns
 
     async def process_frame(self, frame, direction):
         await super().process_frame(frame, direction)
+        if isinstance(frame, (BotStartedSpeakingFrame, BotStoppedSpeakingFrame)):
+            self.speaking = isinstance(frame, BotStartedSpeakingFrame)
         if not isinstance(frame, TranscriptionFrame):
             await self.push_frame(frame, direction)
             return
+        if is_stop(frame.text) or route(frame.text).kind == 'stop':
+            await self.push_frame(frame, direction)  # "stop" is never judged: it must always get through
+            return
+        if self.speaking:
+            return  # her own echo or the room talking over her: not a question (the wake word still interrupts)
         nsp, alp = stt_confidence(frame)
         follow_up = self.follow_up()
         verdict = await asyncio.to_thread(judge, frame.text, follow_up, nsp, alp, self.last_exchange(), self.classify)
@@ -83,6 +97,7 @@ class DirectedGate(FrameProcessor):
         if self.on_verdict is not None:
             self.on_verdict(verdict, frame.text)
         if verdict == 'answer':
+            self.turn_follow_up = follow_up
             await self.push_frame(frame, direction)
         elif verdict == 'ask':
             await self.push_frame(TTSSpeakFrame('嗯？' if re.search(r'[一-鿿]', frame.text) else 'Yes?'))

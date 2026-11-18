@@ -57,6 +57,16 @@ class WeatherTests(unittest.TestCase):
     def test_unknown_place_says_so(self):
         self.assertIn("couldn't find", weather_context('Nowhereville', lambda url: {}, date(2026, 11, 18), {}))
 
+    def test_a_missing_number_does_not_lose_the_whole_forecast(self):
+        import copy
+        forecast = copy.deepcopy(FORECAST)
+        forecast['daily']['temperature_2m_max'][2] = None
+        forecast['daily']['precipitation_probability_max'][1] = None
+        text = weather_context('Springfield, Illinois', lambda url: PLACES if 'geocoding' in url else forecast,
+                               date(2026, 11, 18), {})
+        self.assertIn('Today (Wednesday): heavy rain, high 59°F', text)
+        self.assertIn('Friday: partly cloudy, low 46°F', text)
+
     def test_every_code_has_words(self):
         for code in (0, 1, 2, 3, 45, 48, 51, 53, 55, 61, 63, 65, 71, 73, 75, 80, 81, 82, 95, 96, 99, 1234):
             self.assertTrue(describe(code))

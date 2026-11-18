@@ -13,7 +13,7 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 from hollie_assistant.brain import speakable
 from hollie_assistant.devices import CameraError
-from hollie_assistant.service import BRAIN_ERRORS, PHRASES
+from hollie_assistant.service import BRAIN_ERRORS, CLAIM, PHRASES
 
 BRIDGE = {'en': 'Let me think about that.', 'zh': '让我想一想。'}
 LOOK_BRIDGE = {'en': 'Let me take a look.', 'zh': '我看一下。'}
@@ -64,7 +64,8 @@ class CloudBrain:
             self.last_error = reply.error
             return '' if reply.error == 'cancelled' else PHRASES[BRAIN_ERRORS.get(reply.error, 'brain_down')]
         self.conversation = reply.conversation_id or self.conversation
-        return speakable(reply.text)
+        text = speakable(reply.text)
+        return PHRASES['home_unclear'] if CLAIM.search(text) else text  # only control_home does house actions
 
 
 async def ask_cloud(cloud, question, look):
@@ -101,7 +102,7 @@ def register_slow_tools(llm, cloud, follow_up, say):
 
 class StudioWatch:
     """Two processors around the fast LLM. `before` starts a timer when a turn's context goes to the LLM (and hears
-    the LLM's errors, which travel upstream); `after` stops it when the LLM starts answering or calls a tool. If the
+    the LLM's errors, which travel upstream); `after` stops it at the LLM's first words or tool call. If the
     timer runs out or the LLM fails, `after` speaks the bridge and the cloud answer instead."""
 
     def __init__(self, answer, timeout_s=2.5):
@@ -113,6 +114,11 @@ class StudioWatch:
         self.cancel()
         self.question, self.last_reason = question, None
         self.timer = asyncio.get_running_loop().create_task(self._expire())
+
+    def start_for(self, context):
+        users = [m for m in context.get_messages() if m.get('role') == 'user']
+        if users and isinstance(users[-1].get('content'), str):
+            self.start(users[-1]['content'])
 
     def cancel(self):
         if self.timer is not None and not self.timer.done() and self.timer is not asyncio.current_task():
@@ -142,9 +148,7 @@ class _Before(FrameProcessor):
     async def process_frame(self, frame, direction):
         await super().process_frame(frame, direction)
         if isinstance(frame, LLMContextFrame) and direction == FrameDirection.DOWNSTREAM:
-            users = [m for m in frame.context.get_messages() if m.get('role') == 'user']
-            if users and isinstance(users[-1].get('content'), str):
-                self.watch.start(users[-1]['content'])
+            self.watch.start_for(frame.context)
         elif isinstance(frame, ErrorFrame) and direction == FrameDirection.UPSTREAM and self.watch.timer:
             asyncio.get_running_loop().create_task(self.watch.fall_back())
         await self.push_frame(frame, direction)
@@ -160,6 +164,10 @@ class _After(FrameProcessor):
         if self.watch.last_reason == 'timeout' and isinstance(
                 frame, (LLMFullResponseStartFrame, LLMTextFrame, LLMFullResponseEndFrame, FunctionCallInProgressFrame)):
             return  # the cloud already took this turn: a late Studio answer would be a second reply
-        if isinstance(frame, (LLMFullResponseStartFrame, FunctionCallInProgressFrame)):
+        if isinstance(frame, LLMContextFrame) and direction == FrameDirection.UPSTREAM:
+            self.watch.start_for(frame.context)  # a tool result going back up to the model for the wording
+        # the service sends its "response started" frame before it has even asked the Studio: only words or a tool
+        # call prove the Studio answered
+        if isinstance(frame, (LLMTextFrame, FunctionCallInProgressFrame)):
             self.watch.cancel()
         await self.push_frame(frame, direction)

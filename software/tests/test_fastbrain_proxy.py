@@ -92,6 +92,17 @@ class ProxyTests(unittest.TestCase):
         body = Upstream.seen[0][1]
         self.assertEqual((body['stream'], body['model'], body['max_tokens']), (True, 'default_model', 256))
 
+    def test_rejects_a_negative_length(self):  # review: read(-1) would read without limit
+        import http.client
+        host, port = self.url.split('//')[1].split(':')
+        c = http.client.HTTPConnection(host, int(port), timeout=5)
+        c.putrequest('POST', '/v1/chat/completions')
+        c.putheader('Authorization', 'Bearer secret-token')
+        c.putheader('Content-Length', '-1')
+        c.endheaders()
+        self.assertEqual(c.getresponse().status, 400)
+        c.close()
+
     def test_rejects_huge_bodies(self):
         with self.assertRaises(HTTPError) as e:
             self.post({'messages': [{'role': 'user', 'content': 'x' * 70000}]})

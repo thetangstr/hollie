@@ -112,11 +112,11 @@ class SessionRecorder(FrameProcessor):
         self.opened, self.next_tick = time.monotonic(), time.monotonic() + 1
 
     def write_speaker(self, pcm16k):
-        if self.speaker is not None:
+        if self.speaker is not None and self.enabled():
             self.speaker.writeframes(pcm16k)
 
     def event(self, name, **fields):
-        if self.events is not None:
+        if self.events is not None and self.enabled():
             self.events.write(json.dumps({'event': name, 'mic_s': round(self.mic_samples / 16000, 3),
                                           'wall_s': round(time.monotonic() - self.opened, 3), **fields},
                                          ensure_ascii=False) + '\n')
@@ -135,6 +135,8 @@ class SessionRecorder(FrameProcessor):
                     self.event('tick')
             elif type(frame).__name__ in self.EVENTS:
                 self.event(type(frame).__name__, **({'text': frame.text} if isinstance(frame, TranscriptionFrame) else {}))
+        elif self.mic is not None:
+            self.close()  # the test session ended: nothing more is kept
         await self.push_frame(frame, direction)
 
     def close(self):

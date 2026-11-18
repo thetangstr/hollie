@@ -50,8 +50,10 @@ class WakeGate(FrameProcessor):
             self.tools_running = max(0, self.tools_running - 1)
             if isinstance(frame, FunctionCallResultFrame):
                 self.hold()  # the model now words its answer from the result
-        elif isinstance(frame, BotStoppedSpeakingFrame) and self.state in ('speaking', 'listening'):
-            self._open_window()
+        elif isinstance(frame, BotStoppedSpeakingFrame):
+            self.hold_until = 0.0
+            if self.state == 'speaking':  # not after a wake word spoken over her: that turn stays woken
+                self._open_window()
         elif isinstance(frame, UserStartedSpeakingFrame):
             self.user_speaking, self.turn_started = True, self.clock()
         elif isinstance(frame, UserStoppedSpeakingFrame):

@@ -1,5 +1,5 @@
 """Weather for the fast brain, straight from Open-Meteo (free, no account): now, the week ahead, sunrise and sunset.
-Only the town's coordinates leave the house; nothing anyone said."""
+What leaves the house: the home town's name and coordinates, or the name of a town the person asked about."""
 from datetime import date, datetime
 import json
 from urllib.parse import urlencode
@@ -60,9 +60,14 @@ def weather_context(place, fetch, today, cache):
             weekday = date.fromisoformat(day).strftime('%A')
             label = {0: f'Today ({weekday})', 1: f'Tomorrow ({weekday})'}.get((date.fromisoformat(day) - today).days,
                                                                                weekday)
-            lines.append(f"{label}: {describe(daily['weather_code'][i])}, high {daily['temperature_2m_max'][i]:.0f}°F, "
-                         f"low {daily['temperature_2m_min'][i]:.0f}°F, "
-                         f"{daily['precipitation_probability_max'][i]}% chance of rain.")
+            facts = [describe(daily['weather_code'][i])]
+            for name, value, unit in (('high', daily['temperature_2m_max'][i], '°F'),
+                                      ('low', daily['temperature_2m_min'][i], '°F')):
+                if value is not None:  # the service leaves gaps now and then
+                    facts.append(f'{name} {value:.0f}{unit}')
+            if daily['precipitation_probability_max'][i] is not None:
+                facts.append(f"{daily['precipitation_probability_max'][i]}% chance of rain")
+            lines.append(f"{label}: {', '.join(facts)}.")
         lines.append(f"Sunrise {_clock(daily['sunrise'][0])}, sunset {_clock(daily['sunset'][0])} today.")
         return '\n'.join(lines)
     except Exception:  # offline, or an answer in a shape we don't know
