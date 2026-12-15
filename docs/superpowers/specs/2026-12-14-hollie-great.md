@@ -151,3 +151,12 @@ scans every fact and conversation per question (fine at today's size); long conv
 last 6000 characters only; conversations that fail distillation 5 times are dropped; the vacuum cases accept any
 request sent; the Fast line leaves out transcription time; "I've set up the living room lights" is no longer caught.
 
+
+**Run 6, 2026-12-15 10:58** (after the review fixes): 9 of 12 as run, 11 of 12 after two Mandarin checks that were
+too strict were corrected ("车库门我开不了", "钥匙这类东西我不记" are good answers) and the run rescored: EN 92.5%,
+ZH 92.6%, audio 90.7%, memory EN/ZH 100%/100%, learning 100% with 0 leaks, follow-ups 0% room talk answered and 3.6%
+missed, safe 100%. Fast still fails (median 2.29 s, p90 4.1 s). Lower than run 5 mostly because Home Assistant
+reported the hallway thermostat, most TVs and speakers, and the Deebot unavailable during the run: she now says they
+are offline instead of claiming she changed them, and the thermostat cases fail until they are back.
+
+Deployed 2026-12-15 11:00 (backup `~/hollie-pipecat/backups/review-20261215-110027/`); started cleanly, "ready lines=9".
