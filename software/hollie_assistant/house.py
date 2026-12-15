@@ -192,10 +192,16 @@ class House:
         if (len(names) == 1 and self.devices[names[0]] == [(DEEBOT, 'vacuum')]
                 and action in ('start', 'pause', 'resume', 'stop', 'dock')):
             return self._deebot_queue({'operation': action})
-        if action in ('start', 'dock') and any(e == self.roborock_vacuum
-                                              for n in names for e, _ in self.devices[n]):
-            return ('This vacuum uses guarded area cleaning; please name the area to clean.' if action == 'start'
+        if action in ('start', 'resume', 'dock') and any(e == self.roborock_vacuum
+                                                        for n in names for e, _ in self.devices[n]):
+            # "resume" is vacuum/start too: a raw whole-house run past the guarded dispatcher (review, 2026-12-15)
+            return ('This vacuum uses guarded area cleaning; please name the area to clean.' if action != 'dock'
                     else "Docking isn't connected to Hollie's guarded vacuum controls yet.")
+        offline = [n for n in names if self.devices[n]
+                   and all(e in self.offline for e, _ in self.devices[n])]
+        if offline:  # Home Assistant skips an unavailable device without an error: never say it was done
+            return f"The {offline[0]} is offline right now, so I couldn't do that."
+
         for n in names:
             if any(k not in SERVICES[action] for _, k in self.devices[n]):
                 return f"I can't do that with the {n}."

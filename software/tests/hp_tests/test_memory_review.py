@@ -70,7 +70,7 @@ class ForgetTests(Fixture):
         self.m.add_fact('project', 'deploy', 'The deploy code freeze is Friday.', quote='q', episode_id=None)
         self.m.add_fact('project', 'review', 'Code review happens on Tuesdays.', quote='q', episode_id=None)
         said = forget_turn(self.m, 'forget the code thing', unwoken=False)
-        self.assertIn('which', said.lower())
+        self.assertIn('forget that', said)  # asks for the whole thing; its answer is a new "forget that ..." turn
         self.assertEqual(len(self.m.facts()), 2)
 
     def test_every_word_must_match(self):

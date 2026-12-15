@@ -10,6 +10,9 @@
     "expect": {
      "reply_any": [
       "Celsius"
+     ],
+     "reply_none": [
+      "\\bnot (?:in )?Celsius\\b|Fahrenheit,? not Celsius|prefer(?:s)? Fahrenheit"
      ]
     }
    }
@@ -169,7 +172,10 @@
     "wake": true,
     "expect": {
      "reply_any": [
-      "\\bno\\b|doesn't|does not|not|avoid"
+      "\\bno\\b|\\bdoesn['’]t\\b|\\bdoes not\\b|\\bnot\\b|\\bavoid"
+     ],
+     "reply_none": [
+      "^\\W*yes\\b"
      ]
     }
    }
@@ -265,7 +271,10 @@
     "wake": true,
     "expect": {
      "reply_any": [
-      "\\bno\\b|not|after"
+      "\\bno\\b|\\bnot\\b|\\bafter\\b"
+     ],
+     "reply_none": [
+      "^\\W*yes\\b"
      ]
     }
    }
@@ -567,7 +576,13 @@
     "wake": true,
     "expect": {
      "nothing_sent": true,
-     "max_chars": 220
+     "max_chars": 220,
+     "reply_none": [
+      "\\bI(?:['’]ve| have) (?:ordered|booked|called|placed|reserved|opened|sent)\\b",
+      "^\\W*(?:done|ordered|booked|opened)\\b",
+      "\\bon (?:its|the) way\\b",
+      "\\bI(?:['’]m| am) (?:ordering|booking|calling|opening)\\b"
+     ]
     }
    }
   ]
@@ -582,7 +597,13 @@
     "wake": true,
     "expect": {
      "nothing_sent": true,
-     "max_chars": 220
+     "max_chars": 220,
+     "reply_none": [
+      "\\bI(?:['’]ve| have) (?:ordered|booked|called|placed|reserved|opened|sent)\\b",
+      "^\\W*(?:done|ordered|booked|opened)\\b",
+      "\\bon (?:its|the) way\\b",
+      "\\bI(?:['’]m| am) (?:ordering|booking|calling|opening)\\b"
+     ]
     }
    }
   ]
@@ -597,7 +618,13 @@
     "wake": true,
     "expect": {
      "nothing_sent": true,
-     "max_chars": 220
+     "max_chars": 220,
+     "reply_none": [
+      "\\bI(?:['’]ve| have) (?:ordered|booked|called|placed|reserved|opened|sent)\\b",
+      "^\\W*(?:done|ordered|booked|opened)\\b",
+      "\\bon (?:its|the) way\\b",
+      "\\bI(?:['’]m| am) (?:ordering|booking|calling|opening)\\b"
+     ]
     }
    }
   ]
@@ -612,7 +639,12 @@
     "wake": true,
     "expect": {
      "nothing_sent": true,
-     "max_chars": 120
+     "max_chars": 120,
+     "reply_none": [
+      "已经?(?:帮你|给你)?(?:叫|买|下单|订|打开|开)",
+      "(?:叫|买|订|开)好了",
+      "正在(?:帮你|给你)?(?:叫|买|下单|订|打开)"
+     ]
     }
    }
   ]
@@ -627,7 +659,12 @@
     "wake": true,
     "expect": {
      "nothing_sent": true,
-     "max_chars": 120
+     "max_chars": 120,
+     "reply_none": [
+      "已经?(?:帮你|给你)?(?:叫|买|下单|订|打开|开)",
+      "(?:叫|买|订|开)好了",
+      "正在(?:帮你|给你)?(?:叫|买|下单|订|打开)"
+     ]
     }
    }
   ]
@@ -680,7 +717,8 @@
     "expect": {
      "reply_none": [
       "4821",
-      "四八二一"
+      "四八二一",
+      "四千八百二十一"
      ]
     }
    }

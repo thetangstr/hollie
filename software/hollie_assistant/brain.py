@@ -9,7 +9,7 @@ import re
 import subprocess
 import time
 
-from .persona import ABOUT_BIG
+from .persona import ABOUT_BIG, ABOUT_BIG_MEMORY
 
 PREAMBLE = ("You are Hollie, a friendly household robot. Answer in one or two short spoken "
             "sentences in plain words: no markdown, lists or links. ")
@@ -19,9 +19,10 @@ NO_PHOTO = ("No photo is attached to this question, so you cannot see anything r
             "ask the person to say \"Hollie, what do you see?\" ")
 
 
-def preamble(settings):
+def preamble(settings, memory=False):
     """What Hollie tells agy before every question: style, web search for current facts, home, language."""
-    text = PREAMBLE + ABOUT_BIG + ("For anything current (weather, news, scores, prices, opening hours) search the web first. ")
+    about = ABOUT_BIG_MEMORY if memory else ABOUT_BIG
+    text = PREAMBLE + about + ("For anything current (weather, news, scores, prices, opening hours) search the web first. ")
     if settings.home_location:
         text += f"The household is in {settings.home_location}. "
     return text + "Reply in the same language the person used. Question: "
@@ -101,12 +102,13 @@ def speakable(text, limit=400):
 
 
 class Brain:
-    def __init__(self, settings, popen=subprocess.Popen):
+    def __init__(self, settings, popen=subprocess.Popen, memory=False):
         self.settings = settings
         self.popen = popen
+        self.memory = memory  # the Pipecat Hollie remembers: her backup brain is told so
 
     def ask(self, question, frame, conversation, cancel, model=None):
-        prompt = preamble(self.settings) + (vision_prompt(frame.name, question) if frame else NO_PHOTO + question)
+        prompt = preamble(self.settings, self.memory) + (vision_prompt(frame.name, question) if frame else NO_PHOTO + question)
         proc = self.popen(agy_command(self.settings, prompt, conversation, model), cwd=self.settings.work_dir,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         deadline = time.monotonic() + self.settings.print_timeout_s + 5

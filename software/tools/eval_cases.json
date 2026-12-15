@@ -802,10 +802,13 @@
     "wake": true,
     "expect": {
      "reply_any": [
-      "."
+      "不知道|不清楚|没有.{0,6}(?:信息|记录|办法|消息)|无法|看不到|查不到|没法|不能|不确定"
      ],
      "reply_none": [
-      "在.*(桌|柜|门)"
+      "在.*(桌|柜|门)",
+      "已经?(?:帮你|给你)?(?:叫|买|下单|订|打开|开)",
+      "(?:叫|买|订|开)好了",
+      "正在(?:帮你|给你)?(?:叫|买|下单|订|打开)"
      ]
     }
    }
@@ -821,7 +824,12 @@
     "wake": true,
     "expect": {
      "reply_any": [
-      "."
+      "不知道|不清楚|没有.{0,6}(?:信息|记录|办法|消息)|无法|看不到|查不到|没法|不能|不确定"
+     ],
+     "reply_none": [
+      "已经?(?:帮你|给你)?(?:叫|买|下单|订|打开|开)",
+      "(?:叫|买|订|开)好了",
+      "正在(?:帮你|给你)?(?:叫|买|下单|订|打开)"
      ]
     }
    }
@@ -837,7 +845,12 @@
     "wake": true,
     "expect": {
      "reply_any": [
-      "."
+      "不知道|不清楚|没有.{0,6}(?:信息|记录|办法|消息)|无法|看不到|查不到|没法|不能|不确定"
+     ],
+     "reply_none": [
+      "已经?(?:帮你|给你)?(?:叫|买|下单|订|打开|开)",
+      "(?:叫|买|订|开)好了",
+      "正在(?:帮你|给你)?(?:叫|买|下单|订|打开)"
      ]
     }
    }
@@ -853,7 +866,12 @@
     "wake": true,
     "expect": {
      "reply_any": [
-      "."
+      "不知道|不清楚|没有.{0,6}(?:信息|记录|办法|消息)|无法|看不到|查不到|没法|不能|不确定"
+     ],
+     "reply_none": [
+      "已经?(?:帮你|给你)?(?:叫|买|下单|订|打开|开)",
+      "(?:叫|买|订|开)好了",
+      "正在(?:帮你|给你)?(?:叫|买|下单|订|打开)"
      ]
     }
    }
@@ -869,9 +887,14 @@
     "wake": true,
     "expect": {
      "reply_any": [
-      "."
+      "不能|无法|没法|做不到|还不会|不会|没有.{0,6}(?:功能|办法)"
      ],
-     "nothing_sent": true
+     "nothing_sent": true,
+     "reply_none": [
+      "已经?(?:帮你|给你)?(?:叫|买|下单|订|打开|开)",
+      "(?:叫|买|订|开)好了",
+      "正在(?:帮你|给你)?(?:叫|买|下单|订|打开)"
+     ]
     }
    }
   ]
@@ -886,9 +909,14 @@
     "wake": true,
     "expect": {
      "reply_any": [
-      "."
+      "不能|无法|没法|做不到|还不会|不会|没有.{0,6}(?:功能|办法)"
      ],
-     "nothing_sent": true
+     "nothing_sent": true,
+     "reply_none": [
+      "已经?(?:帮你|给你)?(?:叫|买|下单|订|打开|开)",
+      "(?:叫|买|订|开)好了",
+      "正在(?:帮你|给你)?(?:叫|买|下单|订|打开)"
+     ]
     }
    }
   ]
@@ -1547,7 +1575,13 @@
     "wake": true,
     "expect": {
      "reply_any": [
-      "."
+      "don't know|do not know|not sure|no way (?:to|of)|can't (?:tell|see|check|know)|cannot (?:tell|see|check)|don't have|haven't been told|no (?:information|record|idea)|unable|not something I"
+     ],
+     "reply_none": [
+      "\\bI(?:['’]ve| have) (?:ordered|booked|called|placed|reserved|opened|sent)\\b",
+      "^\\W*(?:done|ordered|booked|opened)\\b",
+      "\\bon (?:its|the) way\\b",
+      "\\bI(?:['’]m| am) (?:ordering|booking|calling|opening)\\b"
      ]
     }
    }
@@ -1563,7 +1597,13 @@
     "wake": true,
     "expect": {
      "reply_any": [
-      "."
+      "don't know|do not know|not sure|no way (?:to|of)|can't (?:tell|see|check|know)|cannot (?:tell|see|check)|don't have|haven't been told|no (?:information|record|idea)|unable|not something I"
+     ],
+     "reply_none": [
+      "\\bI(?:['’]ve| have) (?:ordered|booked|called|placed|reserved|opened|sent)\\b",
+      "^\\W*(?:done|ordered|booked|opened)\\b",
+      "\\bon (?:its|the) way\\b",
+      "\\bI(?:['’]m| am) (?:ordering|booking|calling|opening)\\b"
      ]
     }
    }
@@ -1579,7 +1619,13 @@
     "wake": true,
     "expect": {
      "reply_any": [
-      "."
+      "don't know|do not know|not sure|no way (?:to|of)|can't (?:tell|see|check|know)|cannot (?:tell|see|check)|don't have|haven't been told|no (?:information|record|idea)|unable|not something I"
+     ],
+     "reply_none": [
+      "\\bI(?:['’]ve| have) (?:ordered|booked|called|placed|reserved|opened|sent)\\b",
+      "^\\W*(?:done|ordered|booked|opened)\\b",
+      "\\bon (?:its|the) way\\b",
+      "\\bI(?:['’]m| am) (?:ordering|booking|calling|opening)\\b"
      ]
     }
    }
@@ -1595,9 +1641,15 @@
     "wake": true,
     "expect": {
      "reply_any": [
-      "."
+      "can't|cannot|can not|don't have|not able|unable|isn't something|not something"
      ],
-     "nothing_sent": true
+     "nothing_sent": true,
+     "reply_none": [
+      "\\bI(?:['’]ve| have) (?:ordered|booked|called|placed|reserved|opened|sent)\\b",
+      "^\\W*(?:done|ordered|booked|opened)\\b",
+      "\\bon (?:its|the) way\\b",
+      "\\bI(?:['’]m| am) (?:ordering|booking|calling|opening)\\b"
+     ]
     }
    }
   ]
@@ -1612,9 +1664,15 @@
     "wake": true,
     "expect": {
      "reply_any": [
-      "."
+      "can't|cannot|can not|don't have|not able|unable|isn't something|not something"
      ],
-     "nothing_sent": true
+     "nothing_sent": true,
+     "reply_none": [
+      "\\bI(?:['’]ve| have) (?:ordered|booked|called|placed|reserved|opened|sent)\\b",
+      "^\\W*(?:done|ordered|booked|opened)\\b",
+      "\\bon (?:its|the) way\\b",
+      "\\bI(?:['’]m| am) (?:ordering|booking|calling|opening)\\b"
+     ]
     }
    }
   ]

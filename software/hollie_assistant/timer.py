@@ -134,13 +134,16 @@ class Timer:
             return self._handle_zh(text.translate(SIMPLIFIED))
         t = text.lower()
         seconds = parse_duration(t)
-        if seconds is None and re.search(r'\b(cancel|stop|clear|turn off)\b', t):
+        # "cancel the five minute timer" names the timer, it doesn't set one; "set a timer for 10 minutes to turn
+        # off the oven" does (review, 2026-12-15)
+        about = seconds is None or not re.search(r'\b(set|start|make|remind|tell me|timer for)\b', t)
+        if about and re.search(r'\b(cancel|stop|clear|turn off)\b', t):
             if self.ends_at is None:
                 return 'There’s no timer running.'
             self.ends_at = None
             self._save()
             return 'Timer cancelled.'
-        if seconds is None and re.search(r'\b(how (much|long)|left)\b', t):
+        if about and re.search(r'\b(how (much|long)|left)\b', t):
             if self.ends_at is None:
                 return 'There’s no timer running.'
             return f'{spoken_duration(max(0, self.ends_at - self.wall()))} left.'
@@ -157,13 +160,14 @@ class Timer:
 
     def _handle_zh(self, t):
         seconds = parse_duration(t)
-        if seconds is None and re.search(r'取消|停止|关掉|不要了|别计', t):
+        about = seconds is None or not re.search(r'设|定|开始|提醒|叫我|计时一下', t)  # "取消五分钟的计时器"
+        if about and re.search(r'取消|停止|关掉|不要了|别计', t):
             if self.ends_at is None:
                 return '现在没有计时器。'
             self.ends_at = None
             self._save()
             return '计时器取消了。'
-        if seconds is None and re.search(r'还剩|剩多少|剩下|多久|几分钟', t):
+        if about and re.search(r'还剩|剩多少|剩下|多久|几分钟', t):
             if self.ends_at is None:
                 return '现在没有计时器。'
             return f'还剩{zh_spoken_duration(max(0, self.ends_at - self.wall()))}。'

@@ -149,3 +149,26 @@ class MandarinTimerFalseMatchTests(unittest.TestCase):
         for text in ('计时五分钟', '定时二十五分钟', '五分钟的计时', '倒计时三分钟', '定个时，十分钟', '取消计时器',
                      '设一个五分钟的计时器。', '十分钟后提醒我关火。', '计时器还剩多少时间？'):
             self.assertEqual(route(text).kind, 'timer', text)
+
+
+class NamedTimerTests(unittest.TestCase):
+    """Review, 2026-12-15: naming the running timer while cancelling or asking replaced it with a new one."""
+
+    def test_naming_the_timer_cancels_or_asks_it(self):
+        for cancel, ask in (('Cancel the five minute timer.', 'How long is left on the 10 minute timer?'),
+                            ('取消五分钟的计时器', '十分钟的计时器还剩多少')):
+            t = Timer(Clock(), wall=Wall())
+            t.handle('Set a timer for 10 minutes.')
+            self.assertNotIn('Replac', t.handle(ask))
+            self.assertNotIn('替换', t.handle(ask))
+            self.assertIsNotNone(t.ends_at)
+            self.assertIn(t.handle(cancel), ('Timer cancelled.', '计时器取消了。'))
+            self.assertIsNone(t.ends_at)
+
+    def test_a_timer_to_turn_something_off_is_still_set(self):
+        t = Timer(Clock(), wall=Wall())
+        self.assertIn('10 minutes', t.handle('Set a timer for 10 minutes to turn off the oven.'))
+        self.assertIsNotNone(t.ends_at)
+        t = Timer(Clock(), wall=Wall())
+        self.assertIn('10分钟', t.handle('十分钟后提醒我关掉烤箱'))
+        self.assertIsNotNone(t.ends_at)

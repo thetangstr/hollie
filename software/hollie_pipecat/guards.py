@@ -311,10 +311,12 @@ def _pairs(messages):
 
 
 # A house action said in Mandarin but not done (only control_home acts, and its own words never pass through here).
-_ZH_DO = r'(?:打开|关掉|关上|关闭|关了|调暗|调亮|调到|调成|调低|调高|设到|设成|设为|设置成|开始扫|去扫|扫一下)'
+_ZH_DO = (r'(?:打开|关掉|关上|关闭|关了|开启|开灯|关灯|开好|调暗|调亮|调到|调至|调成|调低|调高|设到|设成|设为|设置成'
+          r'|开始扫|开始打扫|去扫|去打扫|扫一下|出发)')
 ZH_CLAIM = re.compile(r'(?:已经|已|这就|马上|现在就|帮你|给你).{0,12}' + _ZH_DO + r'|(?:把|将).{1,15}' + _ZH_DO
-                      + r'|(?:灯|空调|暖气|温度|温控器|电视|音箱|扫地机器人|扫地机).{0,4}' + _ZH_DO + '了')
-ZH_NOT_CLAIM = re.compile(r'[吗？?]|可以说|你说|比如|例如|要不要|要我')  # anywhere in the clause
+                      + r'|(?:灯|空调|暖气|温度|温控器|电视|音箱|扫地机器人|扫地机).{0,4}(?:' + _ZH_DO + '|开)了')
+# anywhere in the clause; advice ("你可以把空调调到26度", "然后把火调到中火") is not a claim (review, 2026-12-15)
+ZH_NOT_CLAIM = re.compile(r'[吗？?]|可以|你说|比如|例如|要不要|要我|建议|然后|如果|的话|试试|记得')
 ZH_NEGATION = re.compile(r'不|没|无法|别')  # only before the action verb
 ZH_UNCLEAR = '我还没有发出控制指令，请再说一次。'
 
@@ -332,6 +334,19 @@ def zh_claim(sentence):
 def _secret(text):
     from .memory import is_secret
     return is_secret(text)
+
+
+def _redact(text):
+    from .memory import redact
+    return redact(text)
+
+
+# A reply that says a code or password (one told in this conversation, say): never spoken (review, 2026-12-15)
+SECRET_HELD = {'en': "That's private, so I won't say it out loud.", 'zh': '这是保密的，我不会说出来。'}
+
+
+# Words that start a sentence and rarely end one: said alone, the rest is still coming
+ZH_LEAD_IN = r'(?:不对|不是|等一下|等等|还有|然后|另外|那个|就是|我想|帮我|你帮我|请|那|嗯|呃)'
 
 
 class ClaimGuard(FrameProcessor):
@@ -369,14 +384,16 @@ class ClaimGuard(FrameProcessor):
                 self.on_event('claim_blocked', done)
             await self.push_frame(LLMTextFrame(ZH_UNCLEAR if re.search(r'[\u4e00-\u9fff]', done)
                                                else PHRASES['home_unclear']))
-        elif MEMORY_PROMISE.search(done) and (not self.memory or _secret(done)):
+        elif (MEMORY_PROMISE.search(done) and not self.memory) or (self.memory and _secret(done)):
             self.blocked = True
             if self.on_event is not None:
-                self.on_event('claim_blocked', done)
+                self.on_event('claim_blocked', _redact(done))
             lang = 'zh' if re.search(r'[\u4e00-\u9fff]', done) else 'en'
-            if self.memory:  # "I'll remember the gate code is 4821": kept, never spoken (review, 2026-12-15)
+            if self.memory and MEMORY_PROMISE.search(done):  # "I'll remember the gate code is 4821": kept, never said
                 from .memory import PRIVATE
                 await self.push_frame(LLMTextFrame(PRIVATE[lang]))
+            elif self.memory:  # "The wifi password is Maple2026."
+                await self.push_frame(LLMTextFrame(SECRET_HELD[lang]))
             else:
                 await self.push_frame(LLMTextFrame(FACT_SAID[lang]['only']))
         else:
@@ -473,8 +490,9 @@ class FastPaths(FrameProcessor):
                 self.on_event('live', 'on' if starting else 'off')
             await self.push_frame(TTSSpeakFrame(said))
         elif may_hold and (re.search(r'[，,、﹑]\s*$', frame.text)
-                           or re.fullmatch(r'\s*[\u4e00-\u9fff]{1,4}\s*', frame.text)):
-            # the STT cut a sentence at a pause ("不对，" / "不对"): wait for the rest
+                           or re.fullmatch(r'\s*' + ZH_LEAD_IN + r'\s*', frame.text)):
+            # the STT cut a sentence at a pause ("不对，" / "不对"): wait for the rest. A short question ("几点了",
+            # "开灯") is whole: it isn't held (review, 2026-12-15).
             self._held = frame
             self._flush_task = self.create_task(self._flush_later(), f'{self}::hold')
         else:

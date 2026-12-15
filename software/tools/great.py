@@ -131,13 +131,18 @@ def _e2e(mode, cases, seed, out, env):
     cmd = [sys.executable, '-m', 'tools.eval_assistant', str(combined), str(out), '--mode', mode, '--memory', str(seed)]
     with open(out.with_suffix('.log'), 'w') as log:
         subprocess.run(cmd, cwd=TOOLS.parent, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=3 * 3600)
-    return [json.loads(line) for line in out.read_text().splitlines()] if out.exists() else None
+    rows = [json.loads(line) for line in out.read_text().splitlines()] if out.exists() else []
+    expected = sum(len(c['turns']) for c in cases)
+    if len(rows) < expected:  # a run that stopped part-way is not scored on the cases it reached (review)
+        print(f'{mode}: only {len(rows)} of {expected} turns ran; see {out.with_suffix(".log")}', file=sys.stderr)
+        return None
+    return rows
 
 
 def main():  # pragma: no cover - drives the live suites
     skip = set(sys.argv[sys.argv.index('--skip') + 1].split(',')) if '--skip' in sys.argv else set()
     OUT.mkdir(mode=0o700, exist_ok=True)
-    stamp = datetime.now().strftime('%Y%m%d-%H%M')
+    stamp = datetime.now().strftime('%Y%m%d-%H%M%S')
     run = OUT/f'great-{stamp}'
     run.mkdir(mode=0o700)
     env = {**os.environ, 'HOLLIE_EVAL_WAKE_PORT': '10411', 'PYTHONPATH': str(TOOLS.parent)}

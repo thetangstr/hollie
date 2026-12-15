@@ -118,6 +118,7 @@ class LiveTools(FrameProcessor):
         self.schemas, self.on_turn = schemas, on_turn
         self.notes = notes  # () -> current saved notes text (facts.notes_text), or None
         self.recall = recall  # (question) -> her memory for it (memory.MemoryStore.recall), or None
+        self._recalled = None  # (question, memory) looked up off the event loop by recall_ahead
         self.now = now  # () -> local datetime, or None
         self.bridges = frozenset(bridges)
         self.max_request_bytes = max_request_bytes
@@ -135,7 +136,7 @@ class LiveTools(FrameProcessor):
                 messages = drop_unanswered(messages, self.bridges)
             question = messages[-1].get('content')
             parts = [now_line(self.now()) if self.now is not None else '', self.notes() if self.notes is not None else '',
-                     self.recall(question) if self.recall is not None and isinstance(question, str) else '']
+                     self._memory_for(question)]
             text = '\n'.join(p for p in parts if p)
             if text and isinstance(question, str):  # memory and notes in English must not pull a Mandarin reply
                 text += '\n' + REPLY_IN['zh' if re.search(r'[一-鿿]', question) else 'en']
@@ -146,6 +147,20 @@ class LiveTools(FrameProcessor):
         size = len(json.dumps({'messages': context.get_messages(), 'tools': schemas}, ensure_ascii=False,
                               default=str).encode('utf-8'))
         return size <= self.max_request_bytes
+
+    def _memory_for(self, question):
+        if self.recall is None or not isinstance(question, str):
+            return ''
+        if self._recalled is not None and self._recalled[0] == question:
+            return self._recalled[1]
+        return self.recall(question)
+
+    async def recall_ahead(self, context):
+        """The memory lookup reads the whole store: in a thread, so wake, "stop" and audio never wait on it."""
+        messages = context.get_messages()
+        question = messages[-1].get('content') if messages and messages[-1].get('role') == 'user' else None
+        if self.recall is not None and isinstance(question, str):
+            self._recalled = (question, await asyncio.to_thread(self.recall, question))
 
     @staticmethod
     def limit_response(context):
@@ -161,6 +176,7 @@ class LiveTools(FrameProcessor):
             messages = frame.context.get_messages()
             # Preserve mandatory current exchanges in history, but never send an
             # overlarge payload to the Studio proxy and silently lose the turn.
+            await self.recall_ahead(frame.context)
             if not self.prepare_context(frame.context):
                 await self.push_frame(self.limit_response(frame.context))
                 return
@@ -602,7 +618,7 @@ async def run(settings, rig=None):  # pragma: no cover - the live service; parts
                             summary_max_chars=settings.history_summary_chars,
                             summarize=studio_summarizer(b.fast_brain_url, b.fast_brain_token,
                                                        max_chars=settings.history_summary_chars))
-    cloud = CloudBrain(Brain(b), usage, lambda dest: grab_frame(b, dest), b, history.recent, summary=history.summary, context_epoch=history.epoch)
+    cloud = CloudBrain(Brain(b, memory=True), usage, lambda dest: grab_frame(b, dest), b, history.recent, summary=history.summary, context_epoch=history.epoch)
 
     llm = OpenAILLMService(api_key=b.fast_brain_token or 'none', base_url=b.fast_brain_url.rstrip('/') + '/v1',
                            settings=OpenAILLMService.Settings(model='default_model', temperature=0, max_tokens=320))
@@ -690,7 +706,7 @@ async def run(settings, rig=None):  # pragma: no cover - the live service; parts
 
     watch = StudioWatch(cloud_answer, timeout_s=settings.studio_wait_s,
                         tool_timeout_s=max(settings.studio_wait_s, 6.5), stream_timeout_s=settings.stream_wait_s,
-                        on_event=on_watch, cloud_ok=cloud.available,
+                        on_event=on_watch, cloud_ok=lambda: cloud.available() and health.cloud_up,
                         studio_up=lambda: health.studio_up)
 
     context = LLMContext(messages=[{'role': 'system', 'content': SYSTEM}])

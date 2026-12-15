@@ -384,6 +384,7 @@ def localize(said, question, translate=None):
         (r'(?:Paused|Stopped) the (.+)\.', lambda m: f'好的，{_zh_names(m[1])}停下了。'),
         (r'(?:Started|Resumed) the (.+)\.', lambda m: f'好的，{_zh_names(m[1])}开始了。'),
         (r'Sent the (.+) back to its dock\.', lambda m: f'好的，{_zh_names(m[1])}回去充电了。'),
+        (r"The (.+) is offline right now, so I couldn't do that\.", lambda m: f'{_zh_names(m[1])}现在离线了，所以没办法操作。'),
     ]
     parts = re.split(r'(?<=\.) (?=The )', said)  # several status sentences
     out = []
@@ -480,9 +481,11 @@ def _run_home(house, text, args, follow_up, *, allow_vacuum=True):
         said = house.act(args or {}, woken=not follow_up)
     except HouseError:
         return PHRASES['home_down']
+    global LAST_LIGHTS
     if (args or {}).get('action') in LIGHT_ACTIONS and kinds == {'light'} and said.startswith(('Turned', 'Set')):
-        global LAST_LIGHTS
         LAST_LIGHTS = (names, time.monotonic())
+    elif (args or {}).get('action') != 'status':  # "it" is now the TV or the heat, not those lights (review)
+        LAST_LIGHTS = None
     return said
 
 

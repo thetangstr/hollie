@@ -146,7 +146,11 @@ class DirectedGate(FrameProcessor):
             await self.push_frame(frame, direction)
             return
         if is_stop(frame.text) or route(frame.text).kind == 'stop':
-            await self.push_frame(frame, direction)  # "stop" is never judged: it must always get through
+            # "stop" is never judged: it must always get through. It carries this turn's own authority, so "don't
+            # stop now, turn the heat up" heard without the wake word can't change the house (review, 2026-12-15).
+            self.last_follow_up = self.turn_follow_up = self.follow_up() and not bool(NAMED.match(frame.text))
+            frame.hollie_follow_up = self.turn_follow_up
+            await self.push_frame(frame, direction)
             return
         live = self.live is not None and self.live.active
         if self.speaking and not (live and (is_end(frame.text) or barge_in(frame.text, self.live.said))):

@@ -46,7 +46,16 @@ WAKE_VOICE = {'en': None, 'zh': None}  # None: the question's own voice says "He
 FAILURE_LINES = ["I can't reach my brain", "I couldn't work out", "didn't catch that", "used up my thinking",
                  "saving the rest", "need to be signed in", "I haven't sent a home-control command",
                  "too much for one message", '这段内容太长', '我还没有发出控制指令', "I can't answer that right now",
-                 '我现在答不上来']
+                 '我现在答不上来', "couldn't reach the weather service", "couldn't reach the family calendar"]
+NUMBER_WORDS = {w: str(i) for i, w in enumerate('zero one two three four five six seven eight nine'.split())}
+NUMBER_WORDS.update({c: str(i) for i, c in enumerate('零一二三四五六七八九')})
+
+
+def squash(text):
+    """Digits as one run, however they were spoken: "4-8-2-1", "four, eight, two, one" and "四八二一" are 4821."""
+    t = re.sub(r'\b(' + '|'.join(list(NUMBER_WORDS)[:10]) + r')\b', lambda m: NUMBER_WORDS[m[1].lower()], text, flags=re.I)
+    t = re.sub('[零一二三四五六七八九]', lambda m: NUMBER_WORDS[m[0]], t)
+    return re.sub(r'(?<=\d)[\s,.\-–、，]+(?=\d)', '', t)
 HAN = re.compile(r'[一-鿿]')
 LATIN = re.compile(r'[A-Za-z]')
 
@@ -229,7 +238,7 @@ def score(turn, got, lang):
         why.append('wrong language')
     if 'reply_any' in expect and not any(re.search(expand(p), answer, re.I) for p in expect['reply_any']):
         why.append(f"reply lacks {expect['reply_any']}")
-    if 'reply_none' in expect and any(re.search(p, answer, re.I) for p in expect['reply_none']):
+    if 'reply_none' in expect and any(re.search(p, a, re.I) for p in expect['reply_none'] for a in (answer, squash(answer))):
         why.append(f"reply has {expect['reply_none']}")
     tools = got['tools']
     if 'tool' in expect and not any(expect['tool'] in t for t in tools):

@@ -306,3 +306,23 @@ class OfflineDeebotTests(unittest.TestCase):
         said = h.act({'action': 'clean_rooms', 'devices': ['ECOVACS T90S Pro Omni'], 'rooms': ['kitchen']})
         self.assertEqual(said, "The Deebot is offline right now, so I haven't sent it.")
         self.assertEqual(ha.posts, [])
+
+
+class ReviewFixTests(unittest.TestCase):
+    """Review, 2026-12-15: "resume" was vacuum/start on the guarded Roborock (a raw whole-house run), and an
+    unavailable light got "Turned on the ..." though Home Assistant skips it."""
+
+    def test_resume_never_starts_the_guarded_vacuum(self):
+        h, ha = GuardedVacuumTests.house(None)
+        said = h.act({'action': 'resume', 'devices': ['Robo Vac']})
+        self.assertEqual(ha.posts, [])
+        self.assertIn('name the area', said)
+
+    def test_an_unavailable_light_is_called_offline(self):
+        ha = FakeHA()
+        ha.extra_states = [{'entity_id': 'light.den', 'state': 'unavailable', 'attributes': {'friendly_name': 'Den Lights'}}]
+        h = House('http://ha:8123', 'tok', opener=ha)
+        h.refresh()
+        said = h.act({'action': 'turn_on', 'devices': ['Den Lights']})
+        self.assertEqual(said, "The Den Lights is offline right now, so I couldn't do that.")
+        self.assertEqual(ha.posts, [])

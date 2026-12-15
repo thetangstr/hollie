@@ -313,6 +313,8 @@ def _chinese(store, text, unwoken):
         result = store.set(subject, place, 'is', 'zh')
         return SAID['zh']['full'] if result == 'full' else _say('zh', result, store.find(subject))
     if text.startswith(('记住', '请记住', '你记住')):
+        if unwoken:
+            return SAID['zh']['wake']
         return SAID['zh']['refuse'] if ZH_BLOCKED.search(text) or BLOCKED.search(text) else SAID['zh']['only']
     return None
 

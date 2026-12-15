@@ -18,11 +18,18 @@ ABOUT_MEMORY = ABOUT.replace(
     "only once that is confirmed; never say you will remember or keep something in mind yourself. ",
     "messages. You remember what the household tells you from one conversation to the next; what you know arrives "
     "as Hollie's memory with each question. Secrets such as codes, passwords and PINs are kept private: you never "
-    "say them out loud, and the family can see them on the dashboard. ")
+    "say them out loud. ")
 assert ABOUT_MEMORY != ABOUT
 
 # Gemini has no way to change the house: told it can, it would claim actions that never happened.
 ABOUT_BIG = ABOUT.replace(
+    "and check or control, in every room of the house, the lights, the thermostat, TVs and speakers, and the robot "
+    "vacuum. ",
+    "and (through a separate part of you that is not available in this answer) the house lights, thermostat, TVs, "
+    "speakers and robot vacuum; if asked to check or change one now, say you couldn't reach the house controls and "
+    "ask the person to try again. ")
+# The Pipecat Hollie remembers (2026-12-14): her backup brain must not say she can't
+ABOUT_BIG_MEMORY = ABOUT_MEMORY.replace(
     "and check or control, in every room of the house, the lights, the thermostat, TVs and speakers, and the robot "
     "vacuum. ",
     "and (through a separate part of you that is not available in this answer) the house lights, thermostat, TVs, "

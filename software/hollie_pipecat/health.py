@@ -27,6 +27,7 @@ class BrainHealth:
         self.studio_up = self.cloud_up = True
         self.studio_error = self.cloud_error = ''
         self._fails = 0  # main brain failures in a row: one slow answer while it is busy is not an outage
+        self._probe_error = self._answer_error = ''  # reachable, and answers: a probe can't clear a bad answer
         self._told = set()  # brains whose outage has been announced
         self._lock = threading.Lock()
 
@@ -40,17 +41,26 @@ class BrainHealth:
     def probe(self):
         self._studio(self._run(self.probe_studio))
 
-    def _studio(self, error):
+    def _studio(self, error, answer=False):
         with self._lock:
-            self._fails = self._fails + 1 if error else 0
-            if not error:
+            if answer:  # the proxy can connect while the model behind it is gone: only an answer clears this
+                self._answer_error = error
+            else:
+                self._fails = self._fails + 1 if error else 0
+                if not error or self._fails >= self.fail_after:
+                    self._probe_error = error
+            down = self._probe_error or self._answer_error
+            if down:
+                self.studio_up, self.studio_error = False, down
+            else:
                 self.studio_up, self.studio_error = True, ''
                 self._told.discard('studio')
-            elif self._fails >= self.fail_after:
-                self.studio_up, self.studio_error = False, error
 
     def check(self):
-        self._studio(self._run(self.check_studio))
+        error = self._run(self.check_studio)
+        if error:  # one slow answer while it is busy is not an outage: ask once more
+            error = self._run(self.check_studio)
+        self._studio(error, answer=True)
         self._cloud(self._run(self.probe_cloud))  # rare, so one failure is enough
 
     def saw_cloud_ok(self):

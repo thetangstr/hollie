@@ -240,11 +240,11 @@ class MemoryStore:
         return dict(row) if row else None
 
     def supersede(self, fact_id, assertion, *, quote, episode_id, at=None, keywords=None):
-        old = self.fact(fact_id)
-        if old is None or old['status'] != 'active':
-            raise KeyError(fact_id)
         now = self.clock() if at is None else at
-        with self.lock, self.db:
+        with self.lock, self.db:  # read and replace under one lock: a "forget" between them must stay forgotten
+            old = self.fact(fact_id)
+            if old is None or old['status'] != 'active':
+                raise KeyError(fact_id)
             self.db.execute("UPDATE facts SET status='superseded', valid_to=? WHERE id=?", (now, fact_id))
             return self.add_fact(old['kind'], old['subject'], assertion, quote=quote, episode_id=episode_id,
                                  keywords=old['keywords'] if keywords is None else keywords, valid_from=now,
@@ -256,17 +256,35 @@ class MemoryStore:
         now = self.clock() if at is None else at
         with self.lock, self.db:
             self.db.execute("UPDATE facts SET status='retracted', valid_to=? WHERE id=?", (now, fact_id))
-            for ev in self.db.execute('SELECT episode_id, quote FROM evidence WHERE fact_id=?', (fact_id,)).fetchall():
-                quote = norm(ev['quote'])
-                if ev['episode_id'] is None or len(quote) < 4:
-                    continue
-                row = self.db.execute('SELECT text FROM episodes WHERE id=?', (ev['episode_id'],)).fetchone()
-                if row:
-                    kept = ''.join('Person: [forgotten]\n' if quote in norm(t) else t for t in turns_of(row['text']))
-                    self.db.execute('UPDATE episodes SET text=? WHERE id=?', (kept, ev['episode_id']))
+            self._scrub_sources(fact_id)
+
+    def _scrub_sources(self, fact_id):
+        for ev in self.db.execute('SELECT episode_id, quote FROM evidence WHERE fact_id=?', (fact_id,)).fetchall():
+            quote = norm(ev['quote'])
+            if ev['episode_id'] is None or len(quote) < 4:
+                continue
+            row = self.db.execute('SELECT text FROM episodes WHERE id=?', (ev['episode_id'],)).fetchone()
+            if row:
+                kept = ''.join('Person: [forgotten]\n' if quote in norm(t) else t for t in turns_of(row['text']))
+                self.db.execute('UPDATE episodes SET text=? WHERE id=?', (kept, ev['episode_id']))
+
+    def forget_undistilled(self, said):
+        """'Forget that ...' before the conversation was distilled: no fact yet, so the turns where the person said
+        it (said(text) is True) are removed from the conversations not yet distilled. Returns how many."""
+        n = 0
+        with self.lock, self.db:
+            for row in self.db.execute("SELECT id, text FROM episodes WHERE source='hollie' AND distilled=0").fetchall():
+                turns = turns_of(row['text'])
+                kept = ['Person: [forgotten]\n' if t.startswith('Person:') and said(t) else t for t in turns]
+                if kept != turns:
+                    n += sum(a != b for a, b in zip(kept, turns))
+                    self.db.execute('UPDATE episodes SET text=? WHERE id=?', (''.join(kept), row['id']))
+        return n
 
     def delete_fact(self, fact_id):
+        """The dashboard's delete: gone like a forgotten fact (its source turns too), then the rows."""
         with self.lock, self.db:
+            self._scrub_sources(fact_id)
             self.db.execute('DELETE FROM evidence WHERE fact_id=?', (fact_id,))
             self.db.execute('DELETE FROM facts WHERE id=?', (fact_id,))
 
@@ -314,10 +332,12 @@ class MemoryStore:
                 scored.append((len(hits), r['started_at'] or 0, r, low.find(hits[0])))
         scored.sort(key=lambda s: (-s[0], -s[1]))
         out = []
-        for _, _, r, at in scored[:limit]:
+        for _, _, r, _at in scored[:limit]:
+            text = redact(r['text'])  # the whole text first: a window can cut a code from the word that marks it
+            at = text.lower().find(next((t for t in wanted if t in text.lower()), ''))
             start = max(0, at - width // 2)
             out.append({'id': r['id'], 'source': r['source'], 'started_at': r['started_at'],
-                        'text': redact(r['text'][start:start + width].replace('\n', ' ').strip())})
+                        'text': text[start:start + width].replace('\n', ' ').strip()})
         return out
 
     def cloud_notes(self, question, limit=5):
@@ -430,24 +450,30 @@ def forget_turn(store, text, unwoken):
     words = {t for t in wanted if not re.search(r'[一-鿿]', t)}
     pairs = wanted - words  # Chinese character pairs straddle little words ("们喝"), so most of them must match
 
-    def names(f):
-        hay = f"{f['subject']} {f['assertion']} {f['keywords']}".lower()
+    def mentions(hay):
+        hay = hay.lower()
         hit = sum(1 for t in pairs if t in hay)
         return all(t in hay for t in words) and (not pairs or (hit >= 2 or hit == len(pairs))
                                                  and hit >= 0.6 * len(pairs))
-    named = [f for f in store.search_facts(m.group('s'), limit=10, include_sensitive=True) if names(f)]
-    if not named:
-        return None
+    named = [f for f in store.search_facts(m.group('s'), limit=10, include_sensitive=True)
+             if mentions(f"{f['subject']} {f['assertion']} {f['keywords']}")]
     zh = bool(re.search(r'[一-鿿]', text))
-    if unwoken:
+    if unwoken and named:
         return '先叫我一声 "Hey Hollie" 再说。' if zh else 'Say "Hey Hollie" first for that.'
+    if not named:  # said but not distilled yet: take it out of the conversation before the distiller reads it
+        if unwoken or len(wanted) < 2 or not store.forget_undistilled(mentions):  # "forget the timer" is not this
+            return None
+        return '好的，我忘掉了。' if zh else "Okay, I've forgotten that."
+    if len(named) > 1 and len(wanted) < 2:  # "forget the code thing": too vague to forget several things at once
+        return ('我记得好几件相关的事，请把要忘掉的那件完整说一遍。' if zh else
+                'I remember a few things about that. Say the whole thing, like "forget that ...", and I\'ll forget it.')
+    for f in named:  # every word of a specific request is in each of them: all of them are what was meant
+        store.retract(f['id'])
     if len(named) > 1:
-        return ('我记得好几件相关的事，具体要我忘掉哪一件？' if zh else
-                'I remember a few things about that. Which one should I forget?')
+        return f'好的，相关的{len(named)}件事我都忘掉了。' if zh else f"Okay, I've forgotten all {len(named)} of those."
     f = named[0]
-    store.retract(f['id'])
     if f['sensitive']:
-        return f"好的，我忘掉了{f['subject']}。" if zh else f"Okay, I've forgotten the {f['subject']}."
+        return f"好的，我忘掉了{redact(f['subject'])}。" if zh else f"Okay, I've forgotten the {redact(f['subject'])}."
     said = f['assertion'].rstrip('.。')
     if zh:
         return f'好的，我忘掉了：{said}。'
@@ -455,8 +481,8 @@ def forget_turn(store, text, unwoken):
 
 
 KEPT = {'en': "Okay, I'll remember that.", 'zh': '好的，我记住了。'}
-PRIVATE = {'en': "Okay, I'll keep that private. I won't say it out loud; you can see it on the dashboard.",
-           'zh': '好的，我会保密，不会说出来，需要时可以在面板上看。'}
+PRIVATE = {'en': "Okay, I'll keep that private. I won't say it out loud.",
+           'zh': '好的，我会保密，不会说出来。'}
 _REMEMBER = re.compile(r"^\W*(?:(?:hey|hi|ok|okay)\W+)?(?:(?:hollie|holly)\W+)?(?:please\s+)?(?:remember|记住|请记住|你记住)"
                        r"(?:\s+that)?\s*", re.I)
 
@@ -466,11 +492,14 @@ def remember_reply(store, text, said):
     answer for where things are; their old refusals become: a code, key or the like kept as a private fact at once
     (drop=True: the turn is not kept, so it can't be learned as an ordinary fact), and anything else remembered from
     the conversation by the distiller. Returns (reply, drop)."""
-    from .facts import SAID
+    from .facts import BLOCKED, SAID, ZH_BLOCKED
     lang = 'zh' if re.search(r'[一-鿿]', text) else 'en'
     if said in (SAID['en']['refuse'], SAID['zh']['refuse']):
         note = _REMEMBER.sub('', text.strip()).strip(' .。') or text.strip()
-        store.add_fact('secret', 'private note', note, quote='', episode_id=None, sensitive=True)
+        if not (is_secret(note) or BLOCKED.search(note) or ZH_BLOCKED.search(note)):
+            return KEPT[lang], False  # refused as a note only because it's about a person: an ordinary fact
+        subject = re.split(r"\s+(?:is|are|was|were)\s+|['’]s\s|是|在|放", redact(note), maxsplit=1)[0].strip()[:40]
+        store.add_fact('secret', subject or 'private note', note, quote='', episode_id=None, sensitive=True)
         return PRIVATE[lang], True
     if said in (SAID['en']['only'], SAID['zh']['only']):
         return KEPT[lang], False
