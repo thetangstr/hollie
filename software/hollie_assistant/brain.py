@@ -45,9 +45,9 @@ def agy_settings(work_dir):
             'permissions': {'allow': [f'read_file({work_dir}/)'], 'deny': list(DENY)}}
 
 
-def agy_command(settings, prompt, conversation):
+def agy_command(settings, prompt, conversation, model=None):
     cmd = [str(settings.agy), '--settings', json.dumps(agy_settings(settings.work_dir)),
-           '--model', settings.model, '--output-format', 'json',
+           '--model', model or settings.model, '--output-format', 'json',
            '--print-timeout', f'{settings.print_timeout_s}s']
     if conversation:
         cmd += ['--conversation', conversation]
@@ -105,9 +105,9 @@ class Brain:
         self.settings = settings
         self.popen = popen
 
-    def ask(self, question, frame, conversation, cancel):
+    def ask(self, question, frame, conversation, cancel, model=None):
         prompt = preamble(self.settings) + (vision_prompt(frame.name, question) if frame else NO_PHOTO + question)
-        proc = self.popen(agy_command(self.settings, prompt, conversation), cwd=self.settings.work_dir,
+        proc = self.popen(agy_command(self.settings, prompt, conversation, model), cwd=self.settings.work_dir,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         deadline = time.monotonic() + self.settings.print_timeout_s + 5
         while proc.poll() is None:

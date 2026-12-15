@@ -1,3 +1,6 @@
 
 # Real household device and room names for the brain eval (never committed)
 software/tools/local/
+
+# Agent run evidence (logs, recordings, baselines): local only
+.omx/

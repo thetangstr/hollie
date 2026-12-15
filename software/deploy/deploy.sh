@@ -42,10 +42,9 @@ ssh -o BatchMode=yes "$HOST" '
     launchctl bootout gui/$(id -u)/com.smart-home.openwakeword 2>/dev/null || true; sleep 1
     launchctl bootstrap gui/$(id -u) $P
   fi
-  # 0.7: the owner real voice scored 0.69-0.89 with this model (2026-11-16); 0.37 false wakes/h on 10.7 h of
-  # background audio (0.19/h at 0.9). Set or changed in place; the service restarts only when it changes.
+  # 0.5: 0.7 sat right at the bottom of real-voice scores (0.69-0.89) and missed far-field wakes.
   P=~/Library/LaunchAgents/com.smart-home.openwakeword.plist
-  if /usr/bin/python3 - "$P" 0.7 <<PY
+  if /usr/bin/python3 - "$P" 0.5 <<PY
 import plistlib, sys
 path, t = sys.argv[1], sys.argv[2]
 d = plistlib.load(open(path, "rb")); a = d["ProgramArguments"]

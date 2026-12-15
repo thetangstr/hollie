@@ -5,7 +5,7 @@ from pipecat.frames.frames import (BotStartedSpeakingFrame, BotStoppedSpeakingFr
                                    InterruptionFrame, OutputAudioRawFrame, UserStartedSpeakingFrame,
                                    UserStoppedSpeakingFrame)
 from pipecat.pipeline.pipeline import Pipeline
-from pipecat.processors.frame_processor import FrameProcessor
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.tests.utils import SleepFrame, run_test
 
 from hollie_pipecat.wake_gate import WakeGate
@@ -95,6 +95,37 @@ def times(frames):
 
 
 class WakeGateTests(unittest.IsolatedAsyncioTestCase):
+    async def test_deliberate_ninety_second_question_is_not_silenced(self):
+        from hollie_assistant.service_config import ServiceSettings
+        from hollie_pipecat.settings import PipecatSettings
+        s = Script()
+        gate, p = setup(s, 'listening', turn_cap_s=PipecatSettings(base=ServiceSettings()).turn_cap_s)
+        down, _ = await send(p, [at(UserStartedSpeakingFrame(), 1), *loud(1, 46), *loud(1, 91)])
+        self.assertEqual(heard(down), [46, 91])
+
+    async def test_clarification_keeps_unwoken_tool_authority(self):
+        s = Script()
+        gate, p = setup(s, 'follow_up')
+        gate.follow_up = True
+        gate.expect_reply(follow_up=True)
+        await send(p, [at(BotStartedSpeakingFrame(), 0), at(BotStoppedSpeakingFrame(), 1)])
+        self.assertTrue(gate.follow_up)
+
+    async def test_new_wake_replaces_pending_clarification_authority(self):
+        s = Script(wake_at=[1.5])
+        gate, p = setup(s, 'follow_up')
+        gate.expect_reply(follow_up=True)
+        await send(p, [at(BotStartedSpeakingFrame(), 1), *loud(1, 1.5),
+                       at(BotStoppedSpeakingFrame(), 2)])
+        self.assertFalse(gate.follow_up)
+
+    async def test_new_wake_cancels_pending_answers_even_when_not_speaking(self):
+        for state in ('idle', 'listening', 'follow_up'):
+            s = Script(wake_at=[0.04])
+            gate, p = setup(s, state)
+            down, _ = await send(p, audio(5))
+            self.assertTrue(any(isinstance(f, InterruptionFrame) for f in down), state)
+
     async def test_idle_drops_audio(self):
         s = Script()
         gate, p = setup(s)
@@ -260,3 +291,184 @@ class WakeGateTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(s.chimes, [1.0, 3.10])
         self.assertIn(1.08, times(down))
         self.assertIn(1.16, times(down))
+
+    async def test_expect_reply_reopens_listening_without_follow_up(self):
+        s = Script()
+        gate, p = setup(s, 'follow_up')
+        gate.follow_up = True
+        gate.expect_reply()
+        await send(p, [at(BotStartedSpeakingFrame(), 0.0), at(BotStoppedSpeakingFrame(), 0.5)])
+        self.assertEqual(gate.state, 'listening')
+        self.assertFalse(gate.follow_up)
+
+    async def test_five_minute_turn_is_heard_to_the_configured_boundary(self):
+        from hollie_assistant.service_config import ServiceSettings
+        from hollie_pipecat.settings import PipecatSettings
+        s = Script()
+        gate, p = setup(s, 'listening', turn_cap_s=PipecatSettings(base=ServiceSettings()).turn_cap_s)
+        pcm = b'\x10\x27' * 320
+        frames = [at(UserStartedSpeakingFrame(), 0.0)]
+        frames += [at(InputAudioRawFrame(audio=pcm, sample_rate=16000, num_channels=1), t)
+                   for t in (121, 240, 299.9, 300.1)]
+        down, _ = await send(p, frames)
+        delivered = [f.audio for f in down if isinstance(f, InputAudioRawFrame)]
+        self.assertEqual(delivered[:3], [pcm]*3)
+        self.assertEqual(delivered[3], bytes(len(pcm)))
+
+
+class CloseWindowTests(unittest.TestCase):
+    def test_closes_only_the_follow_up_window(self):
+        gate = WakeGate(lambda chunk: False)
+        for state, after in (('follow_up', 'idle'), ('listening', 'listening'), ('speaking', 'speaking'), ('idle', 'idle')):
+            gate.state = state
+            gate.close_window()
+            self.assertEqual(gate.state, after, state)
+
+
+class CloseWindowMidSpeechTests(unittest.IsolatedAsyncioTestCase):
+    """2026-12-11 (live, twice): speech in the follow-up window was judged not for her while the person was still
+    talking; close_window() went idle at once, the gate stopped passing audio, speech detection never heard the end of
+    the utterance and stayed "speaking", and every later wake word went unheard until a restart. The window may only
+    close once the person has stopped speaking: until then the audio keeps flowing."""
+
+    async def test_audio_flows_until_the_person_stops(self):
+        script = Script()
+        gate = WakeGate(script.detect, clock=script.clock, follow_up_s=15)
+        gate.state, gate.follow_up, gate.window_ends = 'follow_up', True, 100.0
+        p = Pipeline([Stamper(script), Call(), gate])
+        frames = [at(UserStartedSpeakingFrame(), 0.0), *audio(5, 0.0),
+                  calling(at(InputAudioRawFrame(audio=CHUNK, sample_rate=16000, num_channels=1), 0.2),
+                          gate.close_window),
+                  *audio(5, 0.3), at(UserStoppedSpeakingFrame(), 0.5), *audio(3, 0.6)]
+        down, _ = await send(p, frames)
+        passed = times(down)
+        self.assertIn(0.38, passed)          # after close_window, while still speaking: passed on
+        self.assertNotIn(0.62, passed)       # after the person stopped: the window is closed
+        self.assertEqual(gate.state, 'idle')
+
+
+class TraceTests(unittest.IsolatedAsyncioTestCase):
+    """2026-12-11: twice she heard the wake word and then nothing; the trace says where the audio stopped."""
+
+    async def test_counts_what_passed_what_was_silenced_and_speech_detection(self):
+        from pipecat.frames.frames import VADUserStartedSpeakingFrame, VADUserStoppedSpeakingFrame
+        s = Script()
+        gate, p = setup(s, 'listening')
+        gate.listen_ends = 100
+        await send(p, [*loud(3, 1)])
+        gate.hold()
+        await send(p, [*loud(2, 1.1)])
+        await gate.process_frame(VADUserStartedSpeakingFrame(), FrameDirection.UPSTREAM)
+        await gate.process_frame(VADUserStoppedSpeakingFrame(), FrameDirection.UPSTREAM)
+        t = gate.trace
+        self.assertEqual((t['passed'], t['silenced'], t['vad_start'], t['vad_stop']), (5, 2, 1, 1))
+        self.assertGreater(t['peak'], 0)
+
+
+class UnheardTests(unittest.IsolatedAsyncioTestCase):
+    """2026-12-12: woken five times, nothing heard after any of them, and she said nothing. A listening window that
+    closes with no question accepted is reported once, with the loudest sound after the wake word and chime (1.2 s)
+    and whether speech detection fired. Accepted means sent to the model (hold) or answered "Yes?" (expect_reply);
+    detection alone isn't (the wake word's own transcript, a cough, the chime's echo)."""
+
+    def gate(self, s):
+        s.unheard = []
+        gate, _ = setup(s, listen_s=2.0, on_unheard=lambda peak, detected: s.unheard.append((peak, detected)))
+        return gate, Pipeline([Stamper(s), Call(), gate])
+
+    async def test_quiet_window_is_reported(self):
+        s = Script(wake_at=[1.0])
+        gate, p = self.gate(s)
+        await send(p, loud(10, 1.0) + audio(120, 1.2))  # the wake word's own loudness is not counted
+        self.assertEqual(s.unheard, [(0, False)])
+        self.assertEqual(gate.state, 'idle')
+
+    async def test_loud_room_without_speech_reports_its_peak(self):
+        s = Script(wake_at=[1.0])
+        gate, p = self.gate(s)
+        await send(p, loud(1, 1.0) + audio(70, 1.02) + loud(5, 2.5) + audio(70, 2.6))
+        self.assertEqual(s.unheard, [(0x1010, False)])
+
+    async def test_detection_without_a_question_is_still_reported(self):
+        from pipecat.frames.frames import VADUserStartedSpeakingFrame, VADUserStoppedSpeakingFrame
+        s = Script(wake_at=[1.0])
+        gate, p = self.gate(s)
+        await send(p, loud(1, 1.0) + [at(VADUserStartedSpeakingFrame(), 1.5), at(VADUserStoppedSpeakingFrame(), 1.8)]
+                   + audio(150, 1.9))
+        self.assertEqual(s.unheard, [(0, True)])
+
+    async def test_accepted_question_is_not_unheard(self):
+        s = Script(wake_at=[1.0])
+        gate, p = self.gate(s)
+        await send(p, loud(1, 1.0) + [calling(at(InputAudioRawFrame(audio=CHUNK, sample_rate=16000, num_channels=1),
+                                                  1.6), gate.hold)] + audio(500, 1.7))
+        self.assertEqual(s.unheard, [])
+
+    async def test_asked_yes_is_not_unheard(self):
+        s = Script(wake_at=[1.0])
+        gate, p = self.gate(s)
+        await send(p, loud(1, 1.0) + [calling(at(InputAudioRawFrame(audio=CHUNK, sample_rate=16000, num_channels=1),
+                                                  1.6), gate.expect_reply)] + audio(150, 1.7))
+        self.assertEqual(s.unheard, [])
+
+    async def test_fast_path_answer_is_not_unheard(self):
+        # "Hey Hollie, stop" with nothing playing: handled, nothing said, must not be met with "didn't catch that"
+        s = Script(wake_at=[1.0])
+        gate, p = self.gate(s)
+        await send(p, loud(1, 1.0) + [calling(at(InputAudioRawFrame(audio=CHUNK, sample_rate=16000, num_channels=1),
+                                                  1.6), gate.answered)] + audio(150, 1.7))
+        self.assertEqual(s.unheard, [])
+
+
+class StopTests(unittest.IsolatedAsyncioTestCase):
+    """2026-12-12: "Hey Hollie, stop" stopped her, but the woken window stayed open and the room talk after it became
+    the next question, so she started talking again. A stop puts her back to sleep until the next wake word."""
+
+    def gate(self, s, state='idle'):
+        s.unheard = []
+        gate, _ = setup(s, state, follow_up_s=45.0, on_unheard=lambda peak, detected: s.unheard.append(peak))
+        return gate, Pipeline([Stamper(s), Call(), gate])
+
+    async def test_stop_closes_the_woken_window(self):
+        s = Script(wake_at=[1.0])
+        gate, p = self.gate(s)
+        down, _ = await send(p, loud(1, 1.0) + [calling(at(UserStoppedSpeakingFrame(), 2.0), gate.stopped)]
+                             + loud(5, 3.0))
+        self.assertEqual([t for t in heard(down) if t > 2.0], [])
+        self.assertEqual(gate.state, 'idle')
+        self.assertEqual(s.unheard, [])  # a stop was heard: no "didn't catch that"
+
+    async def test_stop_while_she_talks_opens_no_follow_up_or_clarification(self):
+        s = Script()
+        gate, p = self.gate(s, 'speaking')
+        gate.expect_reply(follow_up=False)
+        down, _ = await send(p, [calling(at(UserStoppedSpeakingFrame(), 0.5), gate.stopped),
+                                 at(BotStoppedSpeakingFrame(), 0.6)] + loud(5, 1.0))
+        self.assertEqual(heard(down), [])
+        self.assertEqual(gate.state, 'idle')
+
+    async def test_stop_button_interrupts_her_and_she_sleeps(self):
+        s = Script()
+        gate, p = self.gate(s, 'speaking')
+        gate.request_stop()  # from the dashboard thread: acted on with the next microphone frame
+        down, _ = await send(p, audio(1, 0.5) + [at(BotStoppedSpeakingFrame(), 0.6)] + loud(5, 1.0))
+        self.assertTrue(any(isinstance(f, InterruptionFrame) for f in down))
+        self.assertEqual(heard(down), [])
+        self.assertEqual(gate.state, 'idle')
+
+
+class ReplyDoneTests(unittest.IsolatedAsyncioTestCase):
+    """The backup brain's notice is said once, after her next reply (2026-12-14)."""
+
+    async def test_reply_done_fires_after_her_reply(self):
+        s, done = Script(), []
+        gate, p = setup(s, 'speaking', on_reply_done=lambda: done.append(1))
+        await send(p, [at(BotStoppedSpeakingFrame(), 0.5)])
+        self.assertEqual(done, [1])
+
+    async def test_not_after_a_clarifying_question(self):
+        s, done = Script(), []
+        gate, p = setup(s, 'speaking', on_reply_done=lambda: done.append(1))
+        gate.expect_reply(follow_up=False)
+        await send(p, [at(BotStoppedSpeakingFrame(), 0.5)])
+        self.assertEqual(done, [])

@@ -4,3 +4,6 @@ pipecat-ai[local,local-smart-turn,mlx-whisper,whisper,kokoro,openai,silero]==1.1
 pywebrtc-audio==0.2.0
 kokoro-onnx==0.6.1
 mlx-whisper==0.4.3
+# Chinese G2P for the existing Kokoro v1.0 model (legacy ZHG2P).
+misaki[zh]==0.9.4
+zhconv==1.4.3

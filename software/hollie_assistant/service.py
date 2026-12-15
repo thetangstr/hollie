@@ -42,7 +42,7 @@ PHRASES = {
     'home_unset': "House control isn't set up yet.",
     'home_down': "I can't reach the house controls right now.",
     'home_loading': "I'm still loading the house devices; try again in a moment.",
-    'home_unclear': "Sorry, I couldn't work out which device you meant.",
+    'home_unclear': "I haven't sent a home-control command. Please try that again.",
     'home_blocked': "I'm not allowed to control the garage, alarms, locks, cameras or the oven.",
     'status_ok': "I'm here and listening.",
     'mic_lost': "My microphone is disconnected.",
@@ -54,9 +54,24 @@ WAKE_REFRACTORY_S = 2.0
 CALENDAR_DAYS = 14
 STT_NOISE = {'thank you', 'thanks for watching', 'thank you for watching', 'thank you so much for watching',
              'please subscribe'}  # Whisper's usual inventions from non-speech; ignored in follow-up windows
-CLAIM = re.compile(r"\b(turned|turning|switched|switching|set|setting|started|starting|stopped|stopping|paused|pausing|"
-                   r"resumed|dimmed|dimming)\s+(?:(?:on|off|up|down)\s+)?(?:the|it|your|all|both)\b"
-                   r"|\b(?:is|are) (?:now )?cleaning\b|\bsent the\b", re.I)  # a house action said, not done
+CLAIM = re.compile(r"\b(?:(?:turned|turning|switched|switching|dimmed|dimming)\s+(?:(?:on|off|up|down)\s+)?(?:the|it|your|all|both)"
+                   r"|(?:set|setting)\s+(?:(?:on|off|down)\s+)?(?:the|it|your|all|both)(?!\s+(?:kitchen\s+)?timers?\b|\s+up\b)"
+                   # a recipe's "set the timer", "whoever set it up"; a timer she says she set is still a claim:
+                   r"|\bI(?:['’]ve|['’]m| have| am)?\s+(?:just\s+|already\s+)?(?:set|setting|started|starting)\s+(?:up\s+)?"
+                   r"(?:a|an|the|your)\s+(?:[\w-]+\s+){0,2}?timer"
+                   r"|(?:started|starting|stopped|stopping|paused|pausing|resumed)\s+"
+                   r"(?!the\s+(?:recording|episode|trial|demo|evaluation|training|arms?|cart)\b)(?:the|it|your|all|both))\b"
+                   r"|\b(?:is|are) (?:now )?cleaning\b|\bsent the\b"
+                   r"|\b(?:I(?:['’]ll| will|['’]m going to| am going to)|let me)\s+"
+                   r"(?:send|start|run|dock|return|clean|vacuum)\b[^.!?。！？\n]{0,160}"
+                   r"\b(?:vacuum|roborock|s7|robot|clean(?:ing)?)\b"
+                   r"|\b(?:I(?:['’]ll| will|['’]m going to| am going to)|let me)\s+(?:clean|vacuum)\b"
+                   r"|\bI(?:['’]ll| will|['’]m going to| am going to)\s+(?:send|start|run|dock|return)\s+"
+                   r"(?:it|them)\b"
+                   r"|\b(?:sending|dispatching)\s+[^.!?。！？\n]{0,80}\b(?:vacuum|roborock|s7|robot)\b"
+                   r"|\b(?:vacuum|roborock|s7)[^.!?。！？\n]{0,60}\bis on (?:its|the) way\b"
+                   r"|\bI(?:['’]ve| have)\s+(?:sent|started|dispatched)\s+(?:it|them)\b",
+                   re.I)  # a house action said, not done
 LEAD_IN = re.compile(r"^(?:(?:hey|hi|ok|okay|alright|all right|so|um|uh|please|hollie|holly)\b[\s,.!]*)+", re.I)
 ECHO_TAIL_S = 1.5  # ignore wake words this long after Hollie stops talking (her own voice/echo)
 CHIME_START = '/System/Library/Sounds/Tink.aiff'

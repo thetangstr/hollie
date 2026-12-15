@@ -35,9 +35,9 @@ class AnswerLog(FrameProcessor):
     """Before the LLM: one turn-log line per answered question, written at Hollie's first sound (the question goes
     down to the LLM here; tool calls and her speech come back up)."""
 
-    def __init__(self, turns, follow_up, clock=time.monotonic, **kwargs):
+    def __init__(self, turns, follow_up, clock=time.monotonic, on_tool=None, **kwargs):
         super().__init__(**kwargs)
-        self.turns, self.follow_up, self.clock = turns, follow_up, clock
+        self.turns, self.follow_up, self.clock, self.on_tool = turns, follow_up, clock, on_tool
         self.pending = None  # [asked at, follow-up?, question, tool]
 
     async def process_frame(self, frame, direction):
@@ -46,8 +46,13 @@ class AnswerLog(FrameProcessor):
             messages = frame.context.get_messages()
             if messages and messages[-1].get('role') == 'user':
                 self.pending = [self.clock(), self.follow_up(), messages[-1].get('content'), None]
-        elif isinstance(frame, FunctionCallsStartedFrame) and self.pending and frame.function_calls:
-            self.pending[3] = frame.function_calls[0].function_name
+        elif isinstance(frame, FunctionCallsStartedFrame):
+            if frame.function_calls:
+                if self.pending:
+                    self.pending[3] = frame.function_calls[0].function_name
+                if self.on_tool is not None:
+                    for call in frame.function_calls:
+                        self.on_tool(call.function_name, getattr(call, 'arguments', None))
         elif isinstance(frame, BotStartedSpeakingFrame) and self.pending:
             asked, follow_up, text, tool = self.pending
             self.pending = None

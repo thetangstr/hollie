@@ -99,3 +99,53 @@ class TimerRouteTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class MandarinTimerTests(unittest.TestCase):
+    """Eval 2026-12-08: "十分钟后提醒我关火。" went to the model (which said it couldn't) and "幫我set一個3分鐘的 timer"
+    got "How long should the timer be?". Mandarin timers run on the same fast path and are answered in Mandarin."""
+
+    def make(self):
+        self.wall = Wall()
+        return Timer(Clock(), wall=self.wall)
+
+    def test_mandarin_durations(self):
+        for text, secs in [('设一个五分钟的计时器', 300), ('十分钟后提醒我关火', 600), ('幫我set一個3分鐘的 timer', 180),
+                           ('定时二十五分钟', 1500), ('半小时后叫我', 1800), ('一个半小时', 5400), ('两分钟', 120),
+                           ('四十五秒', 45), ('一小时三十分钟', 5400), ('十二分钟', 720), ('一分半', 90)]:
+            self.assertEqual(parse_duration(text), secs, text)
+
+    def test_mandarin_routes_to_the_timer(self):
+        for text in ('设一个五分钟的计时器。', '十分钟后提醒我关火。', '幫我set一個3分鐘的 timer', '倒计时三分钟',
+                     '计时器还剩多少时间？', '取消计时器'):
+            self.assertEqual(route(text).kind, 'timer', text)
+        for text in ('今天几号？', '五分钟能走到学校吗？', '记住红色积木在工作台上。'):
+            self.assertNotEqual(route(text).kind, 'timer', text)
+
+    def test_mandarin_replies(self):
+        t = self.make()
+        self.assertEqual(t.handle('十分钟后提醒我关火。'), '好的，10分钟后提醒你关火。')
+        self.wall.t += 120
+        self.assertEqual(t.handle('计时器还剩多少时间？'), '还剩8分钟。')
+        self.assertEqual(t.handle('设一个五分钟的计时器。'), '已替换你的10分钟计时器。好的，5分钟计时开始。')
+        self.wall.t += 300
+        self.assertEqual(t.due_message(), '5分钟计时到了。')
+        self.assertEqual(t.handle('取消计时器'), '现在没有计时器。')
+        self.assertEqual(t.handle('设个计时器'), '要计时多久？')
+        t.handle('十分钟后提醒我关火')
+        self.wall.t += 600
+        self.assertEqual(t.due_message(), '时间到了：关火。')
+
+
+class MandarinTimerFalseMatchTests(unittest.TestCase):
+    """Review 2026-12-08: 计时/定时 matched inside 估计时间, 确定时间, 设计时 and "定时把灯关掉"."""
+
+    def test_ordinary_speech_is_not_a_timer(self):
+        for text in ('我估计时间来不及了，取消吧', '我们确定时间了吗？', '定时把灯关掉', '设计时要注意什么？', '一定时间内完成',
+                     '统计时长', '固定时间吃饭'):
+            self.assertNotEqual(route(text).kind, 'timer', text)
+
+    def test_real_timers_still_route(self):
+        for text in ('计时五分钟', '定时二十五分钟', '五分钟的计时', '倒计时三分钟', '定个时，十分钟', '取消计时器',
+                     '设一个五分钟的计时器。', '十分钟后提醒我关火。', '计时器还剩多少时间？'):
+            self.assertEqual(route(text).kind, 'timer', text)

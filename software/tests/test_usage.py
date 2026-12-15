@@ -55,6 +55,12 @@ class UsageTests(unittest.TestCase):
         self.assertTrue(g.allows())
         self.assertEqual(g.gemini_min(), 50.0)
 
+    def test_reserve_per_pool(self):  # Gemini down to its reserve, the Claude pool untouched
+        g = self.gate([usage(90, weekly=6, other=100)])
+        self.assertFalse(g.allows())
+        self.assertTrue(g.allows('Claude and GPT models'))
+        self.assertFalse(self.gate([usage(90, weekly=6, other=10)]).allows('Claude and GPT models'))
+
     def test_unknown_usage_allows(self):
         g = self.gate([RuntimeError('agy down')])
         self.assertTrue(g.allows())

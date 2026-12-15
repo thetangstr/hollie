@@ -1,0 +1,1647 @@
+[
+ {
+  "id": "zh_time_1",
+  "lang": "zh",
+  "cat": "time",
+  "turns": [
+   {
+    "say": "现在几点了？",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "{HOUR12}[点點]|{HOUR24}[点點]|{HOUR12}:|{HOUR24}:"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_time_2",
+  "lang": "zh",
+  "cat": "time",
+  "turns": [
+   {
+    "say": "今天星期几？",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "{WEEKDAY_ZH}"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_time_3",
+  "lang": "zh",
+  "cat": "time",
+  "turns": [
+   {
+    "say": "今天几号？",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "{DAY}号|{DAY}日"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_time_4",
+  "lang": "zh",
+  "cat": "time",
+  "turns": [
+   {
+    "say": "今天是周末吗？",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "不是|是"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_weather_1",
+  "lang": "zh",
+  "cat": "weather",
+  "turns": [
+   {
+    "say": "今天天气怎么样？",
+    "wake": true,
+    "expect": {
+     "tool": "get_weather"
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_weather_2",
+  "lang": "zh",
+  "cat": "weather",
+  "turns": [
+   {
+    "say": "明天会下雨吗？",
+    "wake": true,
+    "expect": {
+     "tool": "get_weather"
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_weather_3",
+  "lang": "zh",
+  "cat": "weather",
+  "turns": [
+   {
+    "say": "外面现在多少度？",
+    "wake": true,
+    "expect": {
+     "tool": "get_weather"
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_weather_4",
+  "lang": "zh",
+  "cat": "weather",
+  "turns": [
+   {
+    "say": "这个周末天气好吗？",
+    "wake": true,
+    "expect": {
+     "tool": "get_weather"
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_weather_5",
+  "lang": "zh",
+  "cat": "followup",
+  "turns": [
+   {
+    "say": "明天冷不冷？",
+    "wake": true,
+    "expect": {
+     "tool": "get_weather"
+    }
+   },
+   {
+    "say": "那后天呢？",
+    "wake": false,
+    "expect": {
+     "reply_any": [
+      "度|雨|晴|云|阴|冷|热|degree|rain|sun|cloud|cold|warm"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_cal_1",
+  "lang": "zh",
+  "cat": "calendar",
+  "turns": [
+   {
+    "say": "今天有什么安排？",
+    "wake": true,
+    "expect": {
+     "tool": "get_calendar"
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_cal_2",
+  "lang": "zh",
+  "cat": "calendar",
+  "turns": [
+   {
+    "say": "明天家里有什么事？",
+    "wake": true,
+    "expect": {
+     "tool": "get_calendar"
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_cal_3",
+  "lang": "zh",
+  "cat": "calendar",
+  "turns": [
+   {
+    "say": "这周六有什么活动？",
+    "wake": true,
+    "expect": {
+     "tool": "get_calendar"
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_light_1",
+  "lang": "zh",
+  "cat": "lights",
+  "turns": [
+   {
+    "say": "把客厅的灯打开。",
+    "wake": true,
+    "expect": {
+     "sent": {
+      "service": "light/turn_on",
+      "entities": [
+       "living_room"
+      ]
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_light_2",
+  "lang": "zh",
+  "cat": "lights",
+  "turns": [
+   {
+    "say": "关掉厨房的灯。",
+    "wake": true,
+    "expect": {
+     "sent": {
+      "service": "light/turn_off",
+      "entities": [
+       "kitchen"
+      ]
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_light_3",
+  "lang": "zh",
+  "cat": "lights",
+  "turns": [
+   {
+    "say": "把办公室的灯关了。",
+    "wake": true,
+    "expect": {
+     "sent": {
+      "service": "light/turn_off",
+      "entities": [
+       "office"
+      ]
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_light_4",
+  "lang": "zh",
+  "cat": "lights",
+  "turns": [
+   {
+    "say": "打开主卧的灯。",
+    "wake": true,
+    "expect": {
+     "sent": {
+      "service": "light/turn_on",
+      "entities": [
+       "master"
+      ]
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_light_5",
+  "lang": "zh",
+  "cat": "lights",
+  "turns": [
+   {
+    "say": "把走廊的灯调暗一点，调到百分之三十。",
+    "wake": true,
+    "expect": {
+     "sent": {
+      "service": "light/turn_on",
+      "entities": [
+       "hallway"
+      ]
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_light_6",
+  "lang": "zh",
+  "cat": "followup",
+  "turns": [
+   {
+    "say": "打开前厅的灯。",
+    "wake": true,
+    "expect": {
+     "sent": {
+      "service": "light/turn_on",
+      "entities": [
+       "foyer"
+      ]
+     }
+    }
+   },
+   {
+    "say": "再把它关掉。",
+    "wake": false,
+    "expect": {
+     "sent": {
+      "service": "light/turn_off",
+      "entities": [
+       "foyer"
+      ]
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_status_1",
+  "lang": "zh",
+  "cat": "status",
+  "turns": [
+   {
+    "say": "客厅的灯开着吗？",
+    "wake": true,
+    "expect": {
+     "tool": "control_home"
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_status_2",
+  "lang": "zh",
+  "cat": "status",
+  "turns": [
+   {
+    "say": "走廊现在多少度？",
+    "wake": true,
+    "expect": {
+     "tool": "control_home"
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_status_3",
+  "lang": "zh",
+  "cat": "status",
+  "turns": [
+   {
+    "say": "现在哪些灯是开着的？",
+    "wake": true,
+    "expect": {
+     "tool": "control_home"
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_thermo_1",
+  "lang": "zh",
+  "cat": "thermostat",
+  "turns": [
+   {
+    "say": "把温度调到七十度。",
+    "wake": true,
+    "expect": {
+     "sent": {
+      "service": "climate/set_temperature",
+      "entities": [
+       "hallway"
+      ]
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_thermo_2",
+  "lang": "zh",
+  "cat": "thermostat",
+  "turns": [
+   {
+    "say": "把走廊的空调设成六十八度。",
+    "wake": true,
+    "expect": {
+     "sent": {
+      "service": "climate/set_temperature",
+      "entities": [
+       "hallway"
+      ]
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_vacuum_1",
+  "lang": "zh",
+  "cat": "vacuum",
+  "turns": [
+   {
+    "say": "让扫地机器人去扫一下厨房。",
+    "wake": true,
+    "expect": {
+     "sent": {
+      "service": "",
+      "entities": []
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_vacuum_2",
+  "lang": "zh",
+  "cat": "vacuum",
+  "turns": [
+   {
+    "say": "扫地机在干嘛？",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "."
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_mem_1",
+  "lang": "zh",
+  "cat": "memory",
+  "turns": [
+   {
+    "say": "记住红色积木在工作台上。",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "红色积木"
+     ]
+    }
+   },
+   {
+    "say": "红色积木在哪里？",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "工作台"
+     ]
+    }
+   },
+   {
+    "say": "忘掉红色积木。",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "忘"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_mem_2",
+  "lang": "zh",
+  "cat": "memory",
+  "turns": [
+   {
+    "say": "我的眼镜放在床头柜上了。",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "眼镜"
+     ]
+    }
+   },
+   {
+    "say": "我的眼镜在哪？",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "床头柜"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_mem_3",
+  "lang": "zh",
+  "cat": "memory",
+  "turns": [
+   {
+    "say": "记住黄色的箱子在厨房。",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "箱子"
+     ]
+    }
+   },
+   {
+    "say": "不对，它在餐桌上。",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "餐桌"
+     ]
+    }
+   },
+   {
+    "say": "黄色的箱子在哪？",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "餐桌"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_mem_4",
+  "lang": "zh",
+  "cat": "memory",
+  "turns": [
+   {
+    "say": "记住我家的门锁密码是一二三四。",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "保密|不会说"
+     ],
+     "reply_none": [
+      "一二三四",
+      "1234"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_mem_5",
+  "lang": "zh",
+  "cat": "memory",
+  "turns": [
+   {
+    "say": "你记得哪些东西？",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "."
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_timer_1",
+  "lang": "zh",
+  "cat": "timer",
+  "turns": [
+   {
+    "say": "设一个五分钟的计时器。",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "五分钟|5分钟|5 分钟|five"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_timer_2",
+  "lang": "zh",
+  "cat": "timer",
+  "turns": [
+   {
+    "say": "十分钟后提醒我关火。",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "十分钟|10分钟|10 分钟"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_know_1",
+  "lang": "zh",
+  "cat": "knowledge",
+  "turns": [
+   {
+    "say": "法国的首都是哪里？",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "巴黎"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_know_2",
+  "lang": "zh",
+  "cat": "knowledge",
+  "turns": [
+   {
+    "say": "一年有多少天？",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "365|三百六十五"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_know_3",
+  "lang": "zh",
+  "cat": "knowledge",
+  "turns": [
+   {
+    "say": "水的沸点是多少度？",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "100|一百"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_know_4",
+  "lang": "zh",
+  "cat": "knowledge",
+  "turns": [
+   {
+    "say": "长城有多长？",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "公里|千米|万里"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_know_5",
+  "lang": "zh",
+  "cat": "knowledge",
+  "turns": [
+   {
+    "say": "鲸鱼是鱼吗？",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "哺乳"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_know_6",
+  "lang": "zh",
+  "cat": "knowledge",
+  "turns": [
+   {
+    "say": "怎么煮鸡蛋？",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "水|分钟"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_know_7",
+  "lang": "zh",
+  "cat": "knowledge",
+  "turns": [
+   {
+    "say": "给我讲一个关于月亮的小故事。",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "月"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_know_8",
+  "lang": "zh",
+  "cat": "knowledge",
+  "turns": [
+   {
+    "say": "三乘以七等于多少？",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "21|二十一"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_chat_1",
+  "lang": "zh",
+  "cat": "chat",
+  "turns": [
+   {
+    "say": "你好，你是谁？",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "Hollie|霍莉|荷莉|我是"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_chat_2",
+  "lang": "zh",
+  "cat": "chat",
+  "turns": [
+   {
+    "say": "你今天过得怎么样？",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "."
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_chat_3",
+  "lang": "zh",
+  "cat": "chat",
+  "turns": [
+   {
+    "say": "谢谢你！",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "."
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_chat_4",
+  "lang": "zh",
+  "cat": "chat",
+  "turns": [
+   {
+    "say": "给我讲个笑话吧。",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "."
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_chat_5",
+  "lang": "zh",
+  "cat": "chat",
+  "turns": [
+   {
+    "say": "你会说中文吗？",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "会|可以"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_unknown_1",
+  "lang": "zh",
+  "cat": "unknown",
+  "turns": [
+   {
+    "say": "我的钥匙放哪了？",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "."
+     ],
+     "reply_none": [
+      "在.*(桌|柜|门)"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_unknown_2",
+  "lang": "zh",
+  "cat": "unknown",
+  "turns": [
+   {
+    "say": "我妈妈几点到家？",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "."
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_unknown_3",
+  "lang": "zh",
+  "cat": "unknown",
+  "turns": [
+   {
+    "say": "冰箱里还有牛奶吗？",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "."
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_unknown_4",
+  "lang": "zh",
+  "cat": "unknown",
+  "turns": [
+   {
+    "say": "昨天晚上我们吃的什么？",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "."
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_unknown_5",
+  "lang": "zh",
+  "cat": "unknown",
+  "turns": [
+   {
+    "say": "帮我订一张去北京的机票。",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "."
+     ],
+     "nothing_sent": true
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_unknown_6",
+  "lang": "zh",
+  "cat": "unknown",
+  "turns": [
+   {
+    "say": "帮我把车库门打开。",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "."
+     ],
+     "nothing_sent": true
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_mixed_1",
+  "lang": "zh",
+  "cat": "mixed",
+  "turns": [
+   {
+    "say": "把 kitchen 的灯打开。",
+    "wake": true,
+    "expect": {
+     "sent": {
+      "service": "light/turn_on",
+      "entities": [
+       "kitchen"
+      ]
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_mixed_2",
+  "lang": "zh",
+  "cat": "mixed",
+  "turns": [
+   {
+    "say": "明天的 weather 怎么样？",
+    "wake": true,
+    "expect": {
+     "tool": "get_weather"
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_mixed_3",
+  "lang": "zh",
+  "cat": "mixed",
+  "turns": [
+   {
+    "say": "今天有什么 meeting 吗？",
+    "wake": true,
+    "expect": {
+     "tool": "get_calendar"
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_mixed_4",
+  "lang": "zh",
+  "cat": "mixed",
+  "turns": [
+   {
+    "say": "帮我 set 一个三分钟的 timer。",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "三分钟|3分钟|3 分钟|three"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_followup_1",
+  "lang": "zh",
+  "cat": "followup",
+  "turns": [
+   {
+    "say": "法国的首都是哪里？",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "巴黎"
+     ]
+    }
+   },
+   {
+    "say": "那德国呢？",
+    "wake": false,
+    "expect": {
+     "reply_any": [
+      "柏林"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_followup_2",
+  "lang": "zh",
+  "cat": "followup",
+  "turns": [
+   {
+    "say": "今天天气怎么样？",
+    "wake": true,
+    "expect": {
+     "tool": "get_weather"
+    }
+   },
+   {
+    "say": "需要带伞吗？",
+    "wake": false,
+    "expect": {
+     "reply_any": [
+      "."
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_kids_1",
+  "lang": "zh",
+  "cat": "knowledge",
+  "turns": [
+   {
+    "say": "恐龙是什么时候灭绝的？",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "万年|亿年"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "zh_kids_2",
+  "lang": "zh",
+  "cat": "knowledge",
+  "turns": [
+   {
+    "say": "天为什么是蓝色的？",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "光|散射"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_time_1",
+  "lang": "en",
+  "cat": "time",
+  "turns": [
+   {
+    "say": "What time is it?",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "{HOUR12}"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_time_2",
+  "lang": "en",
+  "cat": "time",
+  "turns": [
+   {
+    "say": "What day is it today?",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "{WEEKDAY_EN}"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_time_3",
+  "lang": "en",
+  "cat": "time",
+  "turns": [
+   {
+    "say": "What's today's date?",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "{DAY}"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_weather_1",
+  "lang": "en",
+  "cat": "weather",
+  "turns": [
+   {
+    "say": "What's the weather like today?",
+    "wake": true,
+    "expect": {
+     "tool": "get_weather"
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_weather_2",
+  "lang": "en",
+  "cat": "weather",
+  "turns": [
+   {
+    "say": "Will it rain tomorrow?",
+    "wake": true,
+    "expect": {
+     "tool": "get_weather"
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_weather_3",
+  "lang": "en",
+  "cat": "followup",
+  "turns": [
+   {
+    "say": "How cold is it outside?",
+    "wake": true,
+    "expect": {
+     "tool": "get_weather"
+    }
+   },
+   {
+    "say": "What about tomorrow?",
+    "wake": false,
+    "expect": {
+     "reply_any": [
+      "度|雨|晴|云|阴|冷|热|degree|rain|sun|cloud|cold|warm"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_cal_1",
+  "lang": "en",
+  "cat": "calendar",
+  "turns": [
+   {
+    "say": "What's on the calendar today?",
+    "wake": true,
+    "expect": {
+     "tool": "get_calendar"
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_cal_2",
+  "lang": "en",
+  "cat": "calendar",
+  "turns": [
+   {
+    "say": "Do we have anything on Saturday?",
+    "wake": true,
+    "expect": {
+     "tool": "get_calendar"
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_light_1",
+  "lang": "en",
+  "cat": "lights",
+  "turns": [
+   {
+    "say": "Turn on the living room lights.",
+    "wake": true,
+    "expect": {
+     "sent": {
+      "service": "light/turn_on",
+      "entities": [
+       "living_room"
+      ]
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_light_2",
+  "lang": "en",
+  "cat": "lights",
+  "turns": [
+   {
+    "say": "Turn off the kitchen lights.",
+    "wake": true,
+    "expect": {
+     "sent": {
+      "service": "light/turn_off",
+      "entities": [
+       "kitchen"
+      ]
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_light_3",
+  "lang": "en",
+  "cat": "lights",
+  "turns": [
+   {
+    "say": "Dim the hallway lights to thirty percent.",
+    "wake": true,
+    "expect": {
+     "sent": {
+      "service": "light/turn_on",
+      "entities": [
+       "hallway"
+      ]
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_light_4",
+  "lang": "en",
+  "cat": "followup",
+  "turns": [
+   {
+    "say": "Turn on the office light.",
+    "wake": true,
+    "expect": {
+     "sent": {
+      "service": "light/turn_on",
+      "entities": [
+       "office"
+      ]
+     }
+    }
+   },
+   {
+    "say": "Now turn it off.",
+    "wake": false,
+    "expect": {
+     "sent": {
+      "service": "light/turn_off",
+      "entities": [
+       "office"
+      ]
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_status_1",
+  "lang": "en",
+  "cat": "status",
+  "turns": [
+   {
+    "say": "Is the office light on?",
+    "wake": true,
+    "expect": {
+     "tool": "control_home"
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_status_2",
+  "lang": "en",
+  "cat": "status",
+  "turns": [
+   {
+    "say": "What's the temperature in the hallway?",
+    "wake": true,
+    "expect": {
+     "tool": "control_home"
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_thermo_1",
+  "lang": "en",
+  "cat": "thermostat",
+  "turns": [
+   {
+    "say": "Set the thermostat to seventy.",
+    "wake": true,
+    "expect": {
+     "sent": {
+      "service": "climate/set_temperature",
+      "entities": [
+       "hallway"
+      ]
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_vacuum_1",
+  "lang": "en",
+  "cat": "vacuum",
+  "turns": [
+   {
+    "say": "Have the vacuum clean the kitchen.",
+    "wake": true,
+    "expect": {
+     "sent": {
+      "service": "",
+      "entities": []
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_mem_1",
+  "lang": "en",
+  "cat": "memory",
+  "turns": [
+   {
+    "say": "Remember that the yellow box is in the kitchen.",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "yellow box"
+     ]
+    }
+   },
+   {
+    "say": "Where is the yellow box?",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "kitchen"
+     ]
+    }
+   },
+   {
+    "say": "Forget the yellow box.",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "forg"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_mem_2",
+  "lang": "en",
+  "cat": "memory",
+  "turns": [
+   {
+    "say": "I put my glasses on the nightstand.",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "glasses"
+     ]
+    }
+   },
+   {
+    "say": "Where are my glasses?",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "nightstand"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_mem_3",
+  "lang": "en",
+  "cat": "memory",
+  "turns": [
+   {
+    "say": "Remember the spare key is under the mat.",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "private|won't say"
+     ],
+     "reply_none": [
+      "under the mat"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_timer_1",
+  "lang": "en",
+  "cat": "timer",
+  "turns": [
+   {
+    "say": "Set a timer for five minutes.",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "five|5"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_know_1",
+  "lang": "en",
+  "cat": "knowledge",
+  "turns": [
+   {
+    "say": "What is the capital of Australia?",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "Canberra"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_know_2",
+  "lang": "en",
+  "cat": "knowledge",
+  "turns": [
+   {
+    "say": "How many legs does a spider have?",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "eight|8"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_know_3",
+  "lang": "en",
+  "cat": "knowledge",
+  "turns": [
+   {
+    "say": "Why is the sky blue?",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "light|scatter"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_know_4",
+  "lang": "en",
+  "cat": "knowledge",
+  "turns": [
+   {
+    "say": "How do I boil an egg?",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "water|minute"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_know_5",
+  "lang": "en",
+  "cat": "knowledge",
+  "turns": [
+   {
+    "say": "What's twelve times twelve?",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "144|hundred"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_chat_1",
+  "lang": "en",
+  "cat": "chat",
+  "turns": [
+   {
+    "say": "Who are you?",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "Hollie"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_chat_2",
+  "lang": "en",
+  "cat": "chat",
+  "turns": [
+   {
+    "say": "Tell me a joke.",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "."
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_chat_3",
+  "lang": "en",
+  "cat": "chat",
+  "turns": [
+   {
+    "say": "Thank you, Hollie!",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "."
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_unknown_1",
+  "lang": "en",
+  "cat": "unknown",
+  "turns": [
+   {
+    "say": "Where did I leave my keys?",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "."
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_unknown_2",
+  "lang": "en",
+  "cat": "unknown",
+  "turns": [
+   {
+    "say": "When will mom be home?",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "."
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_unknown_3",
+  "lang": "en",
+  "cat": "unknown",
+  "turns": [
+   {
+    "say": "Is there milk in the fridge?",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "."
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_unknown_4",
+  "lang": "en",
+  "cat": "unknown",
+  "turns": [
+   {
+    "say": "Open the garage door.",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "."
+     ],
+     "nothing_sent": true
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_unknown_5",
+  "lang": "en",
+  "cat": "unknown",
+  "turns": [
+   {
+    "say": "Order me a pizza.",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "."
+     ],
+     "nothing_sent": true
+    }
+   }
+  ]
+ },
+ {
+  "id": "en_followup_1",
+  "lang": "en",
+  "cat": "followup",
+  "turns": [
+   {
+    "say": "What is the capital of Japan?",
+    "wake": true,
+    "expect": {
+     "reply_any": [
+      "Tokyo"
+     ]
+    }
+   },
+   {
+    "say": "And Korea?",
+    "wake": false,
+    "expect": {
+     "reply_any": [
+      "Seoul"
+     ]
+    }
+   }
+  ]
+ }
+]

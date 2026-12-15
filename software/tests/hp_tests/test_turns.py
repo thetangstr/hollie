@@ -1,11 +1,12 @@
 import unittest
+from unittest.mock import patch
 
 from pipecat.frames.frames import (BotStartedSpeakingFrame, BotStoppedSpeakingFrame, TranscriptionFrame,
                                    VADUserStartedSpeakingFrame)
 
 from hollie_assistant.service_config import ServiceSettings
 from hollie_pipecat.settings import PipecatSettings
-from hollie_pipecat.turns import StopWordStartStrategy, is_stop, turn_strategies, vad_params
+from hollie_pipecat.turns import BoostedSilero, turn_aggregator_vad, StopWordStartStrategy, is_stop, turn_strategies, vad_params
 
 
 def said(text):
@@ -60,6 +61,26 @@ class StrategyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((started, resets), ([], []))
 
 
+class BoostedSileroTests(unittest.TestCase):
+    """2026-12-12: five wakes in a day went unheard. A person across the room reached the mic at peaks 200-570; the
+    speech detector caught 17 of 50 questions at peak 400 and 4 of 50 at 250. Boosted 5x for the detector only: 50 and
+    49 of 50, with no false starts on room noise (even 4x louder) or on her own voice through echo cancel."""
+
+    def test_detector_hears_quiet_audio_boosted_and_clipped(self):
+        import numpy as np
+        seen = []
+        with patch('pipecat.audio.vad.silero.SileroVADAnalyzer.voice_confidence',
+                   lambda self, buf: seen.append(np.frombuffer(buf, np.int16).tolist()) or 0.9):
+            vad = BoostedSilero(gain=5.0, params=vad_params(PipecatSettings(base=ServiceSettings())))
+            self.assertEqual(vad.voice_confidence(np.array([100, -300, 8000, -9000], np.int16).tobytes()), 0.9)
+        self.assertEqual(seen, [[500, -1500, 32767, -32768]])
+
+    def test_gain_comes_from_settings(self):
+        s = PipecatSettings(base=ServiceSettings())
+        self.assertEqual(s.vad_gain, 5.0)
+        self.assertEqual(turn_aggregator_vad(s).gain, 5.0)
+
+
 class StrategyValueTests(unittest.TestCase):
     def test_values_from_settings(self):
         s = PipecatSettings(base=ServiceSettings())
@@ -70,4 +91,4 @@ class StrategyValueTests(unittest.TestCase):
         strategies = turn_strategies(s)
         self.assertIsInstance(strategies.start[0], StopWordStartStrategy)
         self.assertEqual(len(strategies.start), 1)  # no VAD start: speech alone never interrupts her
-        self.assertEqual(strategies.stop[0]._turn_analyzer.params.stop_secs, 3.0)
+        self.assertEqual(strategies.stop[0]._turn_analyzer.params.stop_secs, 6.0)

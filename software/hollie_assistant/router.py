@@ -33,14 +33,17 @@ def route(text):
     bare = ' '.join(w for w in t.split() if w not in NAMES)  # "Hollie, are you there?" → "are you there"
     if not t or t in FILLER:
         return Route('empty', question=question)
-    if t in STOP or bare in STOP or t.startswith(('stop talking', 'stop it')):
+    words = bare.split()
+    while words and words[0] in GREETING:  # "Hey Holly, are you listening?" / "Hey Hollie, stop!"
+        words.pop(0)
+    clean = ' '.join(words)
+    clean_no_now = re.sub(r'\s+now$', '', clean)
+    if (t in STOP or bare in STOP or clean in STOP or clean_no_now in STOP
+            or clean.startswith(('stop talking', 'stop it'))):
         return Route('stop', question=question)
     if is_timer_request(t):
         return Route('timer', question=question)
-    words = bare.split()
-    while words and words[0] in GREETING:  # "Hey Holly, are you listening?"
-        words.pop(0)
-    if t in STATUS or ' '.join(words) in STATUS:
+    if t in STATUS or clean in STATUS:
         return Route('status', question=question)
     if any(w in t for w in CALENDAR):
         return Route('calendar', 1 if 'tomorrow' in t.split() else 0, question)

@@ -11,7 +11,8 @@ from .config import ConfigError
 class ServiceSettings:
     home: Path = field(default_factory=lambda: Path.home()/'hollie-assistant')
     agy: Path = field(default_factory=lambda: Path.home()/'.local/bin/agy')
-    model: str = 'gemini-3.8-flash-low'
+    model: str = 'gemini-4-hydrogen-low'  # 3.8-flash-low was retired from agy by 2026-12-11
+    reserve_model: str = 'claude-sonnet-5-5-low'  # same allowance, its own pool: used while Gemini is at its reserve
     print_timeout_s: int = 30
     timezone: str = 'America/Los_Angeles'
     calendar_id: str = ''
@@ -58,6 +59,8 @@ class ServiceSettings:
 
     def validate(self):
         if not self.model.startswith('gemini-'): raise ConfigError('Only Gemini models on the Pro allowance are allowed.')
+        if self.reserve_model and not self.reserve_model.startswith('claude-'):
+            raise ConfigError('reserve_model must be a Claude model on the same allowance, or empty.')
         if not 0 < self.print_timeout_s <= 60: raise ConfigError('print_timeout_s must be 1..60.')
         if not 0 <= self.reserve_percent <= 90: raise ConfigError('reserve_percent must be 0..90.')
         if not 0 <= self.follow_up_s <= 120: raise ConfigError('follow_up_s must be 0..120.')

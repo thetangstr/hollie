@@ -25,6 +25,7 @@ MAPS = {'service_response': {'vacuum.robo': {'maps': [{'flag': 0, 'name': '',
 class FakeHA:
     def __init__(self, fail=False):
         self.posts, self.fail, self.extra_states, self.maps = [], fail, [], MAPS
+        self.script_response = {'service_response': {'ok': False, 'message': 'Robot motion is locked.'}}
     def __call__(self, request, timeout):
         if self.fail:
             raise URLError('down')
@@ -36,6 +37,8 @@ class FakeHA:
                 raise URLError('maps down')
             return io.BytesIO(json.dumps(self.maps).encode())
         self.posts.append((path, json.loads(request.data)))
+        if path.startswith('/api/services/script/roborock_clean_areas'):
+            return io.BytesIO(json.dumps(self.script_response).encode())
         return io.BytesIO(b'[]')
 
 
@@ -61,7 +64,9 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(fn['name'], 'control_home')
         props = fn['parameters']['properties']
         self.assertEqual(sorted(props['devices']['items']['enum']), sorted(h.devices))
-        self.assertEqual(props['rooms']['items']['enum'], ['Kitchen', 'Living room'])
+        self.assertIn('Kitchen', props['rooms']['description'])
+        self.assertIn('Living room', props['rooms']['description'])
+        self.assertNotIn('enum', props['rooms']['items'])  # unknown requested rooms reach validation unchanged
         self.assertIn('clean_rooms', props['action']['enum'])
         self.assertEqual(fn['parameters']['required'], ['action'])
 
@@ -176,7 +181,8 @@ class ActTests(unittest.TestCase):
                             "I can't do that with the Office Main Lights."),
                            ({'action': 'set_temperature', 'devices': ['Hallway Thermostat'], 'value': 95},
                             'The thermostat can be set between 50 and 85 degrees.'),
-                           ({'action': 'clean_rooms', 'rooms': ['Garage']}, "I don't know that room."),
+                           ({'action': 'clean_rooms', 'rooms': ['Garage']},
+                            "I can't find Garage on the vacuum's room map, so I haven't sent a cleaning command."),
                            ({'action': 'explode'}, "I couldn't work out what to do."),
                            ({'action': 'turn_on'}, 'Which one?')):
             with self.subTest(args=args):
@@ -191,7 +197,8 @@ class ActTests(unittest.TestCase):
                            ({'action': 'set_temperature', 'devices': ['Hallway Thermostat'], 'value': float('inf')},
                             'The thermostat can be set between 50 and 85 degrees.'),
                            ({'action': 'turn_on', 'devices': 5}, 'Which one?'),
-                           ({'action': 'clean_rooms', 'devices': ['Robo Vac'], 'rooms': [{}]}, "I don't know that room.")):
+                           ({'action': 'clean_rooms', 'devices': ['Robo Vac'], 'rooms': [{}]},
+                            'Which area should the vacuum clean?')):
             with self.subTest(args=args):
                 self.assertEqual(self.act(args), (said, []))
 
@@ -214,3 +221,88 @@ class ActTests(unittest.TestCase):
         h, _ = house(fail=True)
         with self.assertRaises(HouseError):
             h.act({'action': 'turn_on', 'devices': ['Office Main Lights']})
+
+
+class GuardedVacuumTests(unittest.TestCase):
+    def house(self):
+        h, ha = house()
+        # Native labels and owner labels deliberately disagree, just like the installed map.
+        h.roborock_vacuum = 'vacuum.robo'
+        h.roborock_areas = {"kids' bathroom": 'kids_bathroom', 'Kitchen': 'kitchen'}
+        h.refresh()
+        return h, ha
+
+    def test_owner_labels_replace_misleading_native_map_labels(self):
+        h, _ = self.house()
+        self.assertEqual(h.rooms, {"kids' bathroom": ('vacuum.robo', 'kids_bathroom'),
+                                   'Kitchen': ('vacuum.robo', 'kitchen')})
+
+    def test_room_clean_uses_guarded_dispatcher_and_reports_lock(self):
+        h, ha = self.house()
+        said = h.act({'action': 'clean_rooms', 'rooms': ['kids bathroom']})
+        self.assertEqual(ha.posts, [('/api/services/script/roborock_clean_areas?return_response',
+                                     {'area_names': ['kids_bathroom'], 'repeats': 1})])
+        self.assertEqual(said, 'Robot motion is locked.')
+
+    def test_dispatcher_map_refusal_is_spoken_without_a_raw_fallback(self):
+        h, ha = self.house()
+        ha.script_response = {'service_response': {'ok': False, 'message': 'Current robot map is not freshly verified.'}}
+        self.assertEqual(h.act({'action': 'clean_rooms', 'rooms': ['Kitchen']}),
+                         'Current robot map is not freshly verified.')
+        self.assertEqual(len(ha.posts), 1)
+        self.assertTrue(ha.posts[0][0].startswith('/api/services/script/'))
+
+    def test_dispatcher_acceptance_is_spoken_verbatim(self):
+        h, ha = self.house()
+        ha.script_response = {'service_response': {'ok': True, 'message': 'Sent cleaning request for kids bathroom.'}}
+        self.assertEqual(h.act({'action': 'clean_rooms', 'rooms': ["KIDS’ BATHROOM"]}),
+                         'Sent cleaning request for kids bathroom.')
+        self.assertEqual(ha.posts[0][1]['area_names'], ['kids_bathroom'])
+
+    def test_missing_dispatcher_response_never_claims_cleaning(self):
+        for response in ({}, {'service_response': {}}, {'service_response': {'ok': 'true', 'message': 'Cleaning!'}}):
+            h, ha = self.house()
+            ha.script_response = response
+            said = h.act({'action': 'clean_rooms', 'rooms': ["kids' bathroom"]})
+            self.assertIn("couldn't confirm", said)
+            self.assertEqual(len(ha.posts), 1)
+
+    def test_unknown_room_is_reported_without_substitution(self):
+        h, ha = self.house()
+        said = h.act({'action': 'clean_rooms', 'rooms': ['pool house']})
+        self.assertIn('pool house', said)
+        self.assertIn('room map', said)
+        self.assertEqual(ha.posts, [])
+
+    def test_follow_up_cannot_use_guarded_dispatcher(self):
+        h, ha = self.house()
+        self.assertEqual(h.act({'action': 'clean_rooms', 'rooms': ["kids' bathroom"]}, woken=False),
+                         'Say "Hey Hollie" first for that.')
+        self.assertEqual(ha.posts, [])
+
+    def test_guarded_vacuum_has_no_raw_start_or_dock_bypass(self):
+        for action in ('start', 'dock'):
+            h, ha = self.house()
+            said = h.act({'action': action})
+            self.assertIn('guarded', said)
+            self.assertEqual(ha.posts, [])
+
+    def test_stop_stays_available_for_guarded_vacuum(self):
+        h, ha = self.house()
+        h.act({'action': 'stop'})
+        self.assertEqual(ha.posts, [('/api/services/vacuum/stop', {'entity_id': ['vacuum.robo']})])
+
+
+class OfflineDeebotTests(unittest.TestCase):
+    """Scorecard, 2026-12-14: with the Deebot unavailable in Home Assistant, "clean the kitchen" got "I can't find the
+    kitchen on the Deebot's current map". Nothing is sent either way; the reason given should be the true one."""
+
+    def test_an_unavailable_deebot_is_called_offline(self):
+        ha = FakeHA()
+        ha.extra_states = [{'entity_id': 'vacuum.deebot', 'state': 'unavailable',
+                            'attributes': {'friendly_name': 'ECOVACS T90S Pro Omni'}}]
+        h = House('http://ha:8123', 'tok', opener=ha)
+        h.refresh()
+        said = h.act({'action': 'clean_rooms', 'devices': ['ECOVACS T90S Pro Omni'], 'rooms': ['kitchen']})
+        self.assertEqual(said, "The Deebot is offline right now, so I haven't sent it.")
+        self.assertEqual(ha.posts, [])

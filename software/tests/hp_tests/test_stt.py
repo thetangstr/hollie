@@ -9,10 +9,11 @@ from hollie_pipecat.stt import HollieWhisperMLX, make_stt, stt_confidence, summa
 
 class SttTests(unittest.TestCase):
     def test_make_stt_uses_setting(self):
-        s = PipecatSettings(base=ServiceSettings(), stt_model='mlx-community/whisper-small-mlx')
+        s = PipecatSettings(base=ServiceSettings(), stt_model='mlx-community/whisper-small-mlx', stt_wait_s=45)
         stt = make_stt(s)
         self.assertIsInstance(stt, HollieWhisperMLX)
         self.assertEqual(stt._settings.model, 'mlx-community/whisper-small-mlx')
+        self.assertEqual(stt._ttfs_p99_latency, 45)
         self.assertIsNone(stt._settings.language)  # detect English or Mandarin per turn
 
     def test_stt_confidence_missing_fields_is_none(self):
@@ -53,3 +54,20 @@ class BenchScoringTests(unittest.TestCase):
 
     def test_mandarin_by_character(self):
         self.assertAlmostEqual(self.b.error_rate('打开厨房的灯', '打开厨房灯'), 1 / 6)
+
+
+class SimplifiedTests(unittest.TestCase):
+    """Eval 2026-12-08: Whisper wrote Mandarin in Traditional characters ("現在幾點了", "這週六有什麼活動") and Hollie
+    answered in Traditional; the family's calendar and notes are Simplified."""
+
+    def test_mandarin_comes_out_simplified(self):
+        from hollie_pipecat.stt import summarize
+        chunk = {'language': 'zh', 'segments': [{'text': '現在幾點了？這週六有什麼活動？', 'no_speech_prob': 0.01,
+                                                 'avg_logprob': -0.2, 'compression_ratio': 1.0}]}
+        self.assertEqual(summarize(chunk)[0], '现在几点了？这周六有什么活动？')
+
+    def test_english_untouched(self):
+        from hollie_pipecat.stt import summarize
+        chunk = {'language': 'en', 'segments': [{'text': ' Turn on the lights.', 'no_speech_prob': 0.01,
+                                                 'avg_logprob': -0.2, 'compression_ratio': 1.0}]}
+        self.assertEqual(summarize(chunk)[0], 'Turn on the lights.')

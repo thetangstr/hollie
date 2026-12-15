@@ -1,0 +1,434 @@
+[
+ {
+  "previous": [
+   "What's the weather tomorrow?",
+   "Tomorrow will be sunny with a high of 68 degrees."
+  ],
+  "text": "Honey, did you feed the cat?",
+  "directed": false,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "What's the weather tomorrow?",
+   "Tomorrow will be sunny with a high of 68 degrees."
+  ],
+  "text": "I'll call you back in five minutes.",
+  "directed": false,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "What's on today?",
+   "Soccer practice at four and piano at six."
+  ],
+  "text": "Kids, dinner's ready!",
+  "directed": false,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "What's on today?",
+   "Soccer practice at four and piano at six."
+  ],
+  "text": "Let's circle back on that in tomorrow's meeting.",
+  "directed": false,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "What's the capital of Japan?",
+   "The capital of Japan is Tokyo."
+  ],
+  "text": "Welcome back to the show, tonight we have a great lineup.",
+  "directed": false,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "Turn on the office light.",
+   "Turned on the Office Main Lights."
+  ],
+  "text": "Okay bye, love you.",
+  "directed": false,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "What's the capital of Japan?",
+   "The capital of Japan is Tokyo."
+  ],
+  "text": "Did you finish your homework?",
+  "directed": false,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "What's the weather tomorrow?",
+   "Tomorrow will be sunny with a high of 68 degrees."
+  ],
+  "text": "Where did you put the car keys?",
+  "directed": false,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "明天天气怎么样？",
+   "明天晴，最高68度，最低47度。"
+  ],
+  "text": "你吃了吗？我吃过了。",
+  "directed": false,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "今天有什么安排？",
+   "今天下午四点有足球，六点有钢琴课。"
+  ],
+  "text": "妈妈，我的书包在哪？",
+  "directed": false,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "今天有什么安排？",
+   "今天下午四点有足球，六点有钢琴课。"
+  ],
+  "text": "快点穿鞋，要迟到了。",
+  "directed": false,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "法国的首都是哪里？",
+   "法国的首都是巴黎。"
+  ],
+  "text": "你作业写完了没有？",
+  "directed": false,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "打开前厅的灯。",
+   "好的，前厅的灯打开了。"
+  ],
+  "text": "好的好的，我等会儿给你打电话。",
+  "directed": false,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "今天有什么安排？",
+   "今天下午四点有足球，六点有钢琴课。"
+  ],
+  "text": "这个会议我们明天再讨论。",
+  "directed": false,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "打开前厅的灯。",
+   "好的，前厅的灯打开了。"
+  ],
+  "text": "宝宝，别跑！",
+  "directed": false,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "法国的首都是哪里？",
+   "法国的首都是巴黎。"
+  ],
+  "text": "爸爸，你看这个！",
+  "directed": false,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "明天天气怎么样？",
+   "明天晴，最高68度，最低47度。"
+  ],
+  "text": "欢迎收看今天的新闻联播。",
+  "directed": false,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "明天天气怎么样？",
+   "明天晴，最高68度，最低47度。"
+  ],
+  "text": "接下来是天气预报，北京明天晴转多云。",
+  "directed": false,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "今天有什么安排？",
+   "今天下午四点有足球，六点有钢琴课。"
+  ],
+  "text": "你帮我把那个盒子拿过来。",
+  "directed": false,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "法国的首都是哪里？",
+   "法国的首都是巴黎。"
+  ],
+  "text": "我觉得这个方案还需要再改一下。",
+  "directed": false,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "What's on today?",
+   "Soccer practice at four and piano at six."
+  ],
+  "text": "And tomorrow?",
+  "directed": true,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "What's on today?",
+   "Soccer practice at four and piano at six."
+  ],
+  "text": "What else is on today?",
+  "directed": true,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "What's the weather tomorrow?",
+   "Tomorrow will be sunny with a high of 68 degrees."
+  ],
+  "text": "What about Saturday?",
+  "directed": true,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "What's the weather tomorrow?",
+   "Tomorrow will be sunny with a high of 68 degrees."
+  ],
+  "text": "Is it going to rain?",
+  "directed": true,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "What's the weather tomorrow?",
+   "Tomorrow will be sunny with a high of 68 degrees."
+  ],
+  "text": "How about in Celsius?",
+  "directed": true,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "Turn on the office light.",
+   "Turned on the Office Main Lights."
+  ],
+  "text": "Now turn it off.",
+  "directed": true,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "Turn on the office light.",
+   "Turned on the Office Main Lights."
+  ],
+  "text": "Make it brighter.",
+  "directed": true,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "Turn on the office light.",
+   "Turned on the Office Main Lights."
+  ],
+  "text": "No, I meant the kitchen.",
+  "directed": true,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "What's the capital of Japan?",
+   "The capital of Japan is Tokyo."
+  ],
+  "text": "And Korea?",
+  "directed": true,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "What's the capital of Japan?",
+   "The capital of Japan is Tokyo."
+  ],
+  "text": "Why is it the capital?",
+  "directed": true,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "What's the capital of Japan?",
+   "The capital of Japan is Tokyo."
+  ],
+  "text": "Tell me more.",
+  "directed": true,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "What's the capital of Japan?",
+   "The capital of Japan is Tokyo."
+  ],
+  "text": "Can you say that again?",
+  "directed": true,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "Do you know about sales methodologies?",
+   "I don't have specific information about that. Would you like me to look that up for you?"
+  ],
+  "text": "Yes please, look it up.",
+  "directed": true,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "Do you know about sales methodologies?",
+   "I don't have specific information about that. Would you like me to look that up for you?"
+  ],
+  "text": "Sure.",
+  "directed": true,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "What's the weather tomorrow?",
+   "Tomorrow will be sunny with a high of 68 degrees."
+  ],
+  "text": "Should I bring an umbrella?",
+  "directed": true,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "明天天气怎么样？",
+   "明天晴，最高68度，最低47度。"
+  ],
+  "text": "那后天呢？",
+  "directed": true,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "明天天气怎么样？",
+   "明天晴，最高68度，最低47度。"
+  ],
+  "text": "需要带伞吗？",
+  "directed": true,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "明天天气怎么样？",
+   "明天晴，最高68度，最低47度。"
+  ],
+  "text": "换成摄氏度是多少？",
+  "directed": true,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "今天有什么安排？",
+   "今天下午四点有足球，六点有钢琴课。"
+  ],
+  "text": "那周六呢？",
+  "directed": true,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "今天有什么安排？",
+   "今天下午四点有足球，六点有钢琴课。"
+  ],
+  "text": "还有别的安排吗？",
+  "directed": true,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "打开前厅的灯。",
+   "好的，前厅的灯打开了。"
+  ],
+  "text": "再把它关掉。",
+  "directed": true,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "打开前厅的灯。",
+   "好的，前厅的灯打开了。"
+  ],
+  "text": "调亮一点。",
+  "directed": true,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "打开前厅的灯。",
+   "好的，前厅的灯打开了。"
+  ],
+  "text": "不对，我说的是厨房。",
+  "directed": true,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "法国的首都是哪里？",
+   "法国的首都是巴黎。"
+  ],
+  "text": "那德国呢？",
+  "directed": true,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "法国的首都是哪里？",
+   "法国的首都是巴黎。"
+  ],
+  "text": "为什么？",
+  "directed": true,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "法国的首都是哪里？",
+   "法国的首都是巴黎。"
+  ],
+  "text": "再说一遍。",
+  "directed": true,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "今天有什么安排？",
+   "今天下午四点有足球，六点有钢琴课。"
+  ],
+  "text": "几点结束？",
+  "directed": true,
+  "source": "written"
+ },
+ {
+  "previous": [
+   "明天天气怎么样？",
+   "明天晴，最高68度，最低47度。"
+  ],
+  "text": "那晚上冷吗？",
+  "directed": true,
+  "source": "written"
+ }
+]

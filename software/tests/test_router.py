@@ -44,7 +44,8 @@ class ContainsStopTests(unittest.TestCase):
 
 class MorePhraseTests(unittest.TestCase):
     def test_more_stop_and_status_phrases(self):
-        for t in ['Can you stop talking?', 'Please stop.', 'Stop, please.', 'Be quiet!', 'Quiet please', "That's enough.", 'Shush']:
+        for t in ['Can you stop talking?', 'Please stop.', 'Stop, please.', 'Be quiet!', 'Quiet please', "That's enough.", 'Shush',
+                  'Hollie stop', 'Hey Hollie, stop!', 'Okay Holly, stop talking', 'Hollie stop now']:
             self.assertEqual(route(t).kind, 'stop', t)
         for t in ['Are you there, Hollie?', 'Are you there Holly', 'Hollie, are you there?']:
             self.assertEqual(route(t).kind, 'status', t)

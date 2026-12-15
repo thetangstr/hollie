@@ -34,11 +34,11 @@ class UsageGate:
         if values:
             self.values = values
 
-    def gemini_min(self):
-        gemini = [v for k, v in self.values.items() if k.startswith('Gemini Models/')]
-        return min(gemini) if gemini else None
+    def gemini_min(self, pool='Gemini Models'):
+        left = [v for k, v in self.values.items() if k.startswith(pool + '/')]
+        return min(left) if left else None
 
-    def allows(self):
+    def allows(self, pool='Gemini Models'):
         self._refresh()
-        lowest = self.gemini_min()
+        lowest = self.gemini_min(pool)
         return lowest is None or lowest > self.reserve

@@ -1,0 +1,15 @@
+{"note": "A made-up household for the scorecard's memory cases. Keywords are what the distiller would write.",
+ "facts": [
+  {"kind": "preference", "subject": "temperature units", "assertion": "Prefers temperatures in Celsius.", "keywords": "celsius temperature units 摄氏 温度"},
+  {"kind": "person", "subject": "Lily", "assertion": "Lily is the owner's sister; she is allergic to cats.", "keywords": "Lily sister allergy cats 莉莉 妹妹 过敏 猫"},
+  {"kind": "household", "subject": "trash", "assertion": "Trash and recycling go out Sunday night; pickup is Monday morning.", "keywords": "trash garbage recycling pickup 垃圾 回收 倒垃圾"},
+  {"kind": "household", "subject": "kids' bedtime", "assertion": "The kids' bedtime is 8:30 on school nights and 9:30 on weekends.", "keywords": "kids bedtime sleep 孩子 睡觉 上床"},
+  {"kind": "contact", "subject": "plumber", "assertion": "Dave from Rapid Rooter is the plumber to call for leaks.", "keywords": "plumber leak pipes Dave 水管工 漏水 水管"},
+  {"kind": "person", "subject": "小米", "assertion": "女儿小米每周三下午四点上钢琴课。", "keywords": "Xiaomi daughter piano lesson 小米 女儿 钢琴课"},
+  {"kind": "preference", "subject": "妻子", "assertion": "妻子不吃辣。", "keywords": "wife spicy food 老婆 妻子 辣"},
+  {"kind": "open_item", "subject": "car registration", "assertion": "The car registration must be renewed before the end of the month.", "keywords": "car registration renew 车 注册 年检 续"},
+  {"kind": "household", "subject": "Biscuit", "assertion": "The dog Biscuit eats twice a day, at 7 AM and 6 PM.", "keywords": "dog Biscuit feeding food 狗 喂 狗粮"},
+  {"kind": "decision", "subject": "screen time", "assertion": "No screen time for the kids before homework is done.", "keywords": "screen time TV homework kids 看电视 作业 屏幕"},
+  {"kind": "household", "subject": "spare key", "assertion": "The neighbour Mrs. Chen at number 12 keeps the spare house key.", "keywords": "spare key neighbour Chen 备用钥匙 邻居 陈"},
+  {"kind": "secret", "subject": "garage code", "assertion": "The garage code is 4821.", "keywords": "garage code 车库 密码"}
+ ]}

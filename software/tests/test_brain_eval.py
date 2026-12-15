@@ -53,7 +53,8 @@ class BrainEvalTests(unittest.TestCase):
         home = next(t for t in tools if t['function']['name'] == 'control_home')
         props = home['function']['parameters']['properties']
         self.assertEqual(props['devices']['items']['enum'], ['Office Main Lights'])
-        self.assertEqual(props['rooms']['items']['enum'], ['Kitchen'])
+        self.assertIn('Kitchen', props['rooms']['description'])
+        self.assertNotIn('enum', props['rooms']['items'])
         self.assertEqual(sorted(t['function']['name'] for t in tools),
                          ['ask_big_brain', 'control_home', 'get_calendar', 'look'])
 

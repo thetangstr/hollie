@@ -6,10 +6,11 @@ import numpy as np
 from pipecat.frames.frames import ErrorFrame, TTSAudioRawFrame
 from pipecat.services.kokoro.tts import KokoroTTSService
 
-LANG = {'en': 'en-us', 'zh': 'cmn'}  # Kokoro (espeak-ng) language names
+LANG = {'en': 'en-us', 'zh': 'cmn'}
 _CJK = re.compile(r'[一-鿿]')
 _LETTER = re.compile(r'[A-Za-z一-鿿]')
 _CJK_RUN = re.compile(r'([一-鿿]+)')
+_ENGLISH_RUN = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:['’-][A-Za-z0-9]+)*(?:\s+[A-Za-z][A-Za-z0-9]*(?:['’-][A-Za-z0-9]+)*)*")
 _SENTENCE = re.compile(r'.+?(?:[.!?。！？]+|$)\s*', re.S)
 
 
@@ -49,17 +50,40 @@ def voice_plan(text, voice_en, voice_zh):
 
 
 class BilingualTTS(KokoroTTSService):
-    def __init__(self, model_path, voices_path, voice_en, voice_zh, speed=1.0, **kwargs):
+    def __init__(self, model_path, voices_path, voice_en, voice_zh, speed=1.0, on_speak=None, on_error=None, **kwargs):
         super().__init__(model_path=model_path, voices_path=voices_path,
                          settings=KokoroTTSService.Settings(voice=voice_en, speed=speed), **kwargs)
         self.voice_en, self.voice_zh, self.speed = voice_en, voice_zh, speed
+        self.on_speak, self.on_error = on_speak, on_error
+        self._zh_g2p = None
         self.ready = {}  # {line: 24 kHz PCM} from prerender(): fixed lines sound at once
+
+    def synthesis_input(self, text, lang):
+        """Mandarin phonemes for the existing v1.0 model; English keeps Kokoro's frontend."""
+        if lang != 'cmn':
+            return {'text': text, 'lang': lang, 'is_phonemes': False}
+        if self._zh_g2p is None:
+            from misaki.zh import ZHG2P
+            # v1.1 uses a different phoneme inventory and needs different model/voice assets.
+            self._zh_g2p = ZHG2P(version=None)
+        # Legacy Misaki leaves Latin words untouched (its English callback is v1.1-only).
+        # Convert those words before joining, so spelling is never passed as phonemes.
+        parts = []
+        cursor = 0
+        for match in _ENGLISH_RUN.finditer(text):
+            parts.append(self._zh_g2p(text[cursor:match.start()])[0])
+            parts.append(self._kokoro.tokenizer.phonemize(match.group(), lang='en-us'))
+            cursor = match.end()
+        parts.append(self._zh_g2p(text[cursor:])[0])
+        return {'text': ' '.join(p for p in parts if p.strip()), 'lang': lang, 'is_phonemes': True}
 
     async def run_tts(self, text, context_id):
         try:
             text = spoken(text)
             if not text:
                 return
+            if self.on_speak is not None:
+                self.on_speak(text)
             await self.start_tts_usage_metrics(text)
             pcm = self.ready.get(text)
             if pcm is not None:
@@ -68,13 +92,16 @@ class BilingualTTS(KokoroTTSService):
                 yield TTSAudioRawFrame(audio=audio, sample_rate=self.sample_rate, num_channels=1, context_id=context_id)
                 return
             for part, voice, lang in voice_plan(text, self.voice_en, self.voice_zh):
-                async for samples, rate in self._kokoro.create_stream(part, voice=voice, lang=lang, speed=self.speed):
+                async for samples, rate in self._kokoro.create_stream(voice=voice, speed=self.speed,
+                                                                    **self.synthesis_input(part, lang)):
                     await self.stop_ttfb_metrics()
                     audio = await self._resampler.resample((samples * 32767).astype(np.int16).tobytes(), rate,
                                                            self.sample_rate)
                     yield TTSAudioRawFrame(audio=audio, sample_rate=self.sample_rate, num_channels=1,
                                            context_id=context_id)
         except Exception as e:
+            if self.on_error is not None:
+                self.on_error(f'tts failed: {type(e).__name__}')
             yield ErrorFrame(error=f'tts failed: {type(e).__name__}')
         finally:
             await self.stop_ttfb_metrics()
@@ -86,7 +113,7 @@ def prerender(tts, lines):
     for line in lines:
         pcm = []
         for part, voice, lang in voice_plan(line, tts.voice_en, tts.voice_zh):
-            samples, rate = tts._kokoro.create(part, voice=voice, lang=lang, speed=tts.speed)
+            samples, rate = tts._kokoro.create(voice=voice, speed=tts.speed, **tts.synthesis_input(part, lang))
             if rate != 24000:
                 raise ValueError(f'unexpected Kokoro rate {rate}')
             pcm.append((samples * 32767).astype(np.int16).tobytes())

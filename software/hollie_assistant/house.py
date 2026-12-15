@@ -17,6 +17,9 @@ def blocked(text):
     """True if text (an utterance, a device name or an entity id) mentions something Hollie must never touch."""
     return bool(BLOCKED.search(text.replace('_', ' ').replace('.', ' ')))
 KINDS = ('light', 'climate', 'media_player', 'vacuum')
+DEEBOT = 'vacuum.deebot'
+DEEBOT_ROOM_KEYS = {'kitchen': 'kitchen', 'dining area': 'dining_area', 'dining room': 'dining_area'}
+DEEBOT_QUEUE = '/api/services/script/deebot_clean_kitchen_and_dining?return_response'
 # action -> {kind: (service, value field)}
 SERVICES = {
     'turn_on': {'light': ('turn_on', None), 'climate': ('turn_on', None), 'media_player': ('turn_on', None)},
@@ -24,21 +27,22 @@ SERVICES = {
     'dim': {'light': ('turn_on', 'brightness_pct')},
     'set_temperature': {'climate': ('set_temperature', 'temperature')},
     'play': {'media_player': ('media_play', None)},
-    'pause': {'media_player': ('media_pause', None)},
+    'pause': {'media_player': ('media_pause', None), 'vacuum': ('pause', None)},
+    'resume': {'vacuum': ('start', None)},
     'volume': {'media_player': ('volume_set', 'volume_level')},
     'start': {'vacuum': ('start', None)},
     'stop': {'vacuum': ('stop', None)},
     'dock': {'vacuum': ('return_to_base', None)},
 }
 ACTIONS = (*SERVICES, 'clean_rooms', 'status')
-NEEDS_WAKE = ('start', 'clean_rooms')  # plus any thermostat change: not from overheard follow-up speech (a TV)
+NEEDS_WAKE = ('start', 'resume', 'clean_rooms')  # plus any thermostat change: require a directed request
 RANGES = {'dim': (1, 100, 'Brightness can be from 1 to 100 percent.'),
           'volume': (0, 100, 'Volume can be from 0 to 100 percent.'),
           'set_temperature': (50, 85, 'The thermostat can be set between 50 and 85 degrees.')}
 SAID = {'turn_on': 'Turned on the {}.', 'turn_off': 'Turned off the {}.', 'dim': 'Set the {} to {v} percent.',
         'set_temperature': 'Set the {} to {v} degrees.', 'play': 'Resumed the {}.', 'pause': 'Paused the {}.',
         'volume': 'Set the {} volume to {v} percent.', 'start': 'Started the {}.', 'stop': 'Stopped the {}.',
-        'dock': 'Sent the {} back to its dock.', 'clean_rooms': 'Cleaning the {}.'}
+        'dock': 'Sent the {} back to its dock.', 'resume': 'Resumed the {}.', 'clean_rooms': 'Cleaning the {}.'}
 
 
 class HouseError(RuntimeError):
@@ -71,12 +75,24 @@ def _names(value):
     return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
 
 
+def _room_key(name):
+    text = name.casefold().replace("'", '').replace('’', '')
+    return re.sub(r'^the\s+', '', ' '.join(re.sub(r'[\W_]+', ' ', text).split()))
+
+
 class House:
-    def __init__(self, url, token, opener=urlopen, timeout_s=5, refresh_s=600):
+    def __init__(self, url, token, opener=urlopen, timeout_s=5, refresh_s=600,
+                 roborock_vacuum='', roborock_areas=None, retired_vacuums=None):
         self.url, self.token, self.opener, self.timeout_s = url.rstrip('/'), token, opener, timeout_s
         self.refresh_s = refresh_s
         self.devices = {}  # spoken name -> [(entity_id, kind)]
         self.rooms = {}    # vacuum room name -> (vacuum entity_id, room id)
+        self.offline = set()  # entity ids Home Assistant reports as unavailable
+        # Explicit binding to the installed guarded dispatcher. These are owner labels
+        # and canonical area keys, never native segment IDs or zone coordinates.
+        self.roborock_vacuum = roborock_vacuum
+        self.roborock_areas = dict(roborock_areas or {})
+        self.retired_vacuums = set(retired_vacuums or ())
 
     # --- Home Assistant -----------------------------------------------------------
     def _call(self, path, body=None):
@@ -91,6 +107,7 @@ class House:
 
     def _allowed(self, states):
         return [e for e in states if e['entity_id'].split('.')[0] in KINDS and not blocked(e['entity_id'])
+                and e['entity_id'] not in self.retired_vacuums
                 and not blocked(str(e.get('attributes', {}).get('friendly_name', '')))]
 
     def refresh(self):
@@ -98,28 +115,30 @@ class House:
         try:
             states = self._allowed(self._call('/api/states'))
             devices, rooms = {}, {}
+            offline = {e['entity_id'] for e in states if e.get('state') == 'unavailable'}
             for e in states:
                 name = e.get('attributes', {}).get('friendly_name', e['entity_id'])
                 devices.setdefault(name, []).append((e['entity_id'], e['entity_id'].split('.')[0]))
+                if e['entity_id'] == DEEBOT:
+                    mapped = e.get('attributes', {}).get('rooms')
+                    if isinstance(mapped, dict):
+                        for label in ('kitchen', 'dining area'):
+                            key = DEEBOT_ROOM_KEYS[label]
+                            room_id = mapped.get(key)
+                            if type(room_id) is int and room_id >= 0:
+                                rooms[label] = (DEEBOT, key)
         except (HouseError, KeyError, TypeError, AttributeError, ValueError):
             return False
         for entity, kind in [d for ds in devices.values() for d in ds if d[1] == 'vacuum']:
             rooms.update(self._rooms(entity))
-        self.devices, self.rooms = devices, rooms
+        self.devices, self.rooms, self.offline = devices, rooms, offline
         return True
 
     def _rooms(self, vacuum):
-        """This vacuum's rooms. If its maps can't be read, keep the rooms it had: start/stop/dock work regardless."""
-        try:
-            maps = self._call('/api/services/roborock/get_maps?return_response', {'entity_id': vacuum})
-            found = {}
-            for m in maps['service_response'][vacuum]['maps'][:1]:
-                for room_id, room in m['rooms'].items():
-                    if isinstance(room, str):
-                        found[room] = (vacuum, int(room_id))
-            return found
-        except (HouseError, KeyError, TypeError, AttributeError, ValueError, IndexError):
-            return {r: v for r, v in self.rooms.items() if v[0] == vacuum}
+        """Only explicitly configured guarded areas; other vacuums have no room backend."""
+        if vacuum == self.roborock_vacuum:
+            return {name: (vacuum, key) for name, key in self.roborock_areas.items()}
+        return {}
 
     @property
     def ready(self):
@@ -130,9 +149,10 @@ class House:
         props = {'action': {'type': 'string', 'enum': list(ACTIONS)},
                  'devices': {'type': 'array', 'items': {'type': 'string', 'enum': sorted(self.devices)}},
                  'value': {'type': 'number', 'description': 'percent for dim and volume, degrees F for the thermostat'}}
-        if self.rooms:
-            props['rooms'] = {'type': 'array', 'items': {'type': 'string', 'enum': list(self.rooms)},
-                              'description': 'rooms for the vacuum to clean'}
+        props['rooms'] = {'type': 'array', 'items': {'type': 'string'},
+                         'description': ('Requested rooms for the vacuum to clean. Known owner-labelled areas: '
+                                         + ', '.join(self.rooms) + '. Pass the requested room even if it is not '
+                                         'listed; never substitute another room or start a whole-house clean.')}
         named = ''.join(f'The {label} is called {_the(sorted(n for n, ds in self.devices.items() if ds[0][1] == kind))}. '
                         for kind, label in (('vacuum', 'robot vacuum'), ('climate', 'thermostat'))
                         if any(ds[0][1] == kind for ds in self.devices.values()))
@@ -163,10 +183,19 @@ class House:
             return 'Which one?'
         if any(n not in self.devices for n in names):
             return "I couldn't find that device."
+        if any(entity in self.retired_vacuums for n in names for entity, _ in self.devices[n]):
+            return 'That vacuum has been retired.'
         if not woken and (action in NEEDS_WAKE or any(k == 'climate' for n in names for _, k in self.devices[n])):
             return 'Say "Hey Hollie" first for that.'
         if action == 'clean_rooms':
             return self._clean(names, _names(args.get('rooms')))
+        if (len(names) == 1 and self.devices[names[0]] == [(DEEBOT, 'vacuum')]
+                and action in ('start', 'pause', 'resume', 'stop', 'dock')):
+            return self._deebot_queue({'operation': action})
+        if action in ('start', 'dock') and any(e == self.roborock_vacuum
+                                              for n in names for e, _ in self.devices[n]):
+            return ('This vacuum uses guarded area cleaning; please name the area to clean.' if action == 'start'
+                    else "Docking isn't connected to Hollie's guarded vacuum controls yet.")
         for n in names:
             if any(k not in SERVICES[action] for _, k in self.devices[n]):
                 return f"I can't do that with the {n}."
@@ -188,18 +217,58 @@ class House:
         return SAID[action].format(_the(names), v=value)
 
     def _clean(self, names, rooms):
-        if not rooms or any(r not in self.rooms for r in rooms):
-            return "I don't know that room."
+        if not rooms:
+            return 'Which area should the vacuum clean?'
+        if len(names) == 1 and self.devices[names[0]] == [(DEEBOT, 'vacuum')]:
+            return self._clean_deebot(rooms)
+        matched = []
+        for room in rooms:
+            matches = [name for name in self.rooms if _room_key(name) == _room_key(room)]
+            if len(matches) != 1:
+                return f"I can't find {room} on the vacuum's room map, so I haven't sent a cleaning command."
+            matched.append(matches[0])
+        rooms = list(dict.fromkeys(matched))
         vacuum = self.rooms[rooms[0]][0]
         if any(self.rooms[r][0] != vacuum for r in rooms) or vacuum not in [e for n in names for e, _ in self.devices[n]]:
             return "I don't know that room."
-        self._call('/api/services/vacuum/send_command', {'entity_id': [vacuum], 'command': 'app_segment_clean',
-                                                         'params': [self.rooms[r][1] for r in rooms]})
-        return SAID['clean_rooms'].format(_the(rooms))
+        if vacuum == self.roborock_vacuum:
+            reply = self._call('/api/services/script/roborock_clean_areas?return_response',
+                               {'area_names': [self.rooms[r][1] for r in rooms], 'repeats': 1})
+            result = reply.get('service_response') if isinstance(reply, dict) else None
+            if (isinstance(result, dict) and isinstance(result.get('ok'), bool)
+                    and isinstance(result.get('message'), str) and result['message'].strip()):
+                return result['message']  # includes motion-lock/map failures; never replace with success
+            return "I couldn't confirm the vacuum command result. Please check Home Assistant before retrying."
+        return "Room cleaning isn't configured for this vacuum."
+
+    def _clean_deebot(self, rooms):
+        if DEEBOT in self.offline:
+            return "The Deebot is offline right now, so I haven't sent it."
+        room_keys = []
+        for room in rooms:
+            key = DEEBOT_ROOM_KEYS.get(_room_key(room))
+            if key is None:
+                return 'I can send the Deebot to the kitchen and dining area.'
+            label = key.replace('_', ' ')
+            if self.rooms.get(label) != (DEEBOT, key):
+                return f"I can't find the {label} on the Deebot's current map."
+            if key not in room_keys:
+                room_keys.append(key)
+        return self._deebot_queue({'room_keys': room_keys})
+
+    def _deebot_queue(self, request):
+        reply = self._call(DEEBOT_QUEUE, request)
+        result = reply.get('service_response') if isinstance(reply, dict) else None
+        message = result.get('message') if isinstance(result, dict) else None
+        if isinstance(message, str) and message.strip():
+            return message
+        return "I couldn't confirm the Deebot request. Check Home Assistant before retrying."
 
     def _status(self, names):
         if any(n not in self.devices for n in names):
             return "I couldn't find that device."
+        if len(names) == 1 and self.devices[names[0]] == [(DEEBOT, 'vacuum')]:
+            return self._deebot_queue({'operation': 'status'})
         states = {e['entity_id']: e for e in self._allowed(self._call('/api/states'))}
         if not names:
             on = [n for n, ds in self.devices.items() if any(k == 'light' and states.get(e, {}).get('state') == 'on'

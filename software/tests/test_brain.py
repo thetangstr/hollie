@@ -24,7 +24,7 @@ class BrainTests(unittest.TestCase):
         cmd = agy_command(self.s, 'hello', None)
         self.assertEqual(cmd[0], '/bin/agy')
         self.assertEqual(json.loads(cmd[cmd.index('--settings')+1]), agy_settings(self.s.work_dir))
-        self.assertEqual(cmd[cmd.index('--model')+1], 'gemini-3.8-flash-low')
+        self.assertEqual(cmd[cmd.index('--model')+1], 'gemini-4-hydrogen-low')
         self.assertEqual(cmd[cmd.index('--output-format')+1], 'json')
         self.assertEqual(cmd[cmd.index('--print-timeout')+1], '30s')
         self.assertEqual(cmd[-2:], ['-p', 'hello'])
@@ -32,6 +32,8 @@ class BrainTests(unittest.TestCase):
         self.assertNotIn('--dangerously-skip-permissions', cmd)
         cmd = agy_command(self.s, 'hello', 'abc')
         self.assertEqual(cmd[cmd.index('--conversation')+1], 'abc')
+        cmd = agy_command(self.s, 'hello', None, model='claude-sonnet-5-5-low')
+        self.assertEqual(cmd[cmd.index('--model')+1], 'claude-sonnet-5-5-low')
 
     def test_parse_success(self):
         out = json.dumps({'status': 'SUCCESS', 'response': 'Canberra.\n', 'conversation_id': 'c1'})

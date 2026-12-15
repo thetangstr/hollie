@@ -11,37 +11,55 @@ import time
 
 from pipecat.frames.frames import (BotStartedSpeakingFrame, BotStoppedSpeakingFrame, FunctionCallCancelFrame,
                                    FunctionCallInProgressFrame, FunctionCallResultFrame, InputAudioRawFrame,
-                                   UserStartedSpeakingFrame, UserStoppedSpeakingFrame)
+                                   UserStartedSpeakingFrame, UserStoppedSpeakingFrame, VADUserStartedSpeakingFrame,
+                                   VADUserStoppedSpeakingFrame)
 from pipecat.processors.frame_processor import FrameProcessor
 
 
 log = logging.getLogger('hollie_pipecat')
+UNHEARD_SKIP_S = 1.2  # after a wake, the wake word's tail and the chime's echo peak at 2700-5000 (traces 2026-12-11)
 
 
 class WakeGate(FrameProcessor):
     def __init__(self, detect, *, clock=time.monotonic, follow_up_s=15.0, echo_tail_s=1.5, pre_roll_s=0.5,
-                 turn_cap_s=30.0, refractory_s=2.0, listen_s=8.0, hold_s=8.0, tool_hold_s=45.0,
-                 on_wake=lambda: None, **kwargs):
+                 turn_cap_s=300.0, refractory_s=2.0, listen_s=8.0, hold_s=8.0, tool_hold_s=45.0,
+                 on_wake=lambda: None, on_vad=None, keep_open=lambda: False, on_unheard=None, on_reply_done=None,
+                 **kwargs):
         super().__init__(**kwargs)
+        self.on_reply_done = on_reply_done  # after her reply (not a clarifying question): the brain-health notice
+        self.keep_open = keep_open  # live mode: the follow-up window stays open until the conversation ends
+        # a listening window closed with no question accepted: on_unheard(loudest sample after the wake word and chime,
+        # whether speech detection fired)
+        self.on_unheard, self._accepted, self._detected, self._listen_peak = on_unheard, True, False, 0
         self.detect, self.clock = detect, clock
         self.follow_up_s, self.echo_tail_s, self.pre_roll_s = follow_up_s, echo_tail_s, pre_roll_s
-        self.on_wake, self.turn_cap_s, self.refractory_s = on_wake, turn_cap_s, refractory_s  # on_wake plays the chime
+        self.on_wake, self.on_vad = on_wake, on_vad  # on_wake plays the chime
+        self.turn_cap_s, self.refractory_s = turn_cap_s, refractory_s
         self.turn_started, self.last_wake = 0.0, float('-inf')
         self.listen_s, self.listen_ends = listen_s, 0.0  # woken but nothing said (or answered): back to idle
         # while an accepted question is being answered, the room is not heard (its speech would start a new turn
         # and cancel her answer); her own speech ends the hold, so "stop" and the wake word still work
         self.hold_s, self.tool_hold_s = hold_s, tool_hold_s
         self.hold_until, self.tools_until, self.tools_running = 0.0, 0.0, 0
-        self.listen_requested = False
+        self.listen_requested = self.stop_requested = False
+        self._relisten = False
+        self._relisten_follow_up = False
         self.state, self.follow_up, self.user_speaking = 'idle', False, False
         self.window_ends = 0.0
         self.pre_roll = deque()  # (duration_s, frame) heard while idle, so speech right after the wake isn't lost
+        # what got through, for the after-wake trace (2026-12-11: heard the wake word, then nothing)
+        self.trace = {'passed': 0, 'silenced': 0, 'peak': 0, 'vad_start': 0, 'vad_stop': 0}
 
     async def process_frame(self, frame, direction):
         await super().process_frame(frame, direction)
         if isinstance(frame, InputAudioRawFrame):
             await self._audio(frame, direction)
             return
+        if isinstance(frame, VADUserStartedSpeakingFrame):
+            self.trace['vad_start'] += 1
+            self._detected = True
+        elif isinstance(frame, VADUserStoppedSpeakingFrame):
+            self.trace['vad_stop'] += 1
         if isinstance(frame, BotStartedSpeakingFrame):
             self.state, self.hold_until = 'speaking', 0.0
         elif isinstance(frame, FunctionCallInProgressFrame):
@@ -52,12 +70,22 @@ class WakeGate(FrameProcessor):
                 self.hold()  # the model now words its answer from the result
         elif isinstance(frame, BotStoppedSpeakingFrame):
             self.hold_until = 0.0
-            if self.state == 'speaking':  # not after a wake word spoken over her: that turn stays woken
+            if self._relisten:
+                self._relisten = False
+                self.state, self.follow_up = 'listening', self._relisten_follow_up
+                self.listen_ends = self.clock() + self.listen_s
+            elif self.state == 'speaking':  # not after a wake word spoken over her: that turn stays woken
                 self._open_window()
+                if self.on_reply_done is not None:
+                    self.on_reply_done()
         elif isinstance(frame, UserStartedSpeakingFrame):
             self.user_speaking, self.turn_started = True, self.clock()
+            if self.on_vad is not None:
+                self.on_vad(True)
         elif isinstance(frame, UserStoppedSpeakingFrame):
             self.user_speaking = False
+            if self.on_vad is not None:
+                self.on_vad(False)
             self.listen_ends = self.clock() + self.listen_s
             self._expire()
         await self.push_frame(frame, direction)
@@ -66,9 +94,43 @@ class WakeGate(FrameProcessor):
         """Listen as if the wake word was heard (state/listen.request, used by recording sessions and checks)."""
         self.listen_requested = True
 
+    def request_stop(self):
+        """Stop her and go to sleep (the dashboard's Stop button): acted on with the next microphone frame."""
+        self.stop_requested = True
+
+    def close_window(self):
+        """Speech in the follow-up window was judged not for her: back to idle (the wake word still works). While the
+        person is still speaking the audio keeps flowing, so speech detection hears the end of the utterance (going
+        idle mid-utterance left it stuck on "speaking" and every later wake word unheard); it closes when they stop."""
+        if self.state == 'follow_up' and not self.keep_open():
+            self.window_ends = float('-inf')
+            self._expire()
+
+    def expect_reply(self, follow_up=False):
+        """Listen after clarification, preserving whether the original speech had wake authority."""
+        self._relisten = True
+        self._relisten_follow_up = follow_up
+        self.answered()  # she asked "Yes?"
+
     def hold(self):
         """A question was accepted: until Hollie speaks (or hold_s passes), pass silence instead of the room."""
         self.hold_until = self.clock() + self.hold_s
+        self.answered()
+
+    def answered(self):
+        """Something heard after the wake was taken up (sent to the model, asked "Yes?", or a fast path like "stop"): the
+        listening window closing now is not "nothing heard"."""
+        self._accepted = True
+
+    def stopped(self):
+        """Told to stop: asleep until the next wake word, with no follow-up window and no clarification (the room talk
+        after "Hey Hollie, stop" became her next question). Like close_window, audio flows until the person stops
+        speaking, so speech detection hears the end of the utterance."""
+        self.answered()
+        self._relisten = self._relisten_follow_up = False
+        self.hold_until = self.tools_until = 0.0
+        self.state, self.listen_ends = 'listening', float('-inf')
+        self._expire()
 
     def _held(self):
         now = self.clock()
@@ -82,14 +144,22 @@ class WakeGate(FrameProcessor):
             self.state = 'idle'
 
     def _expire(self):
-        if self.user_speaking:
+        if self.user_speaking or (self.state == 'follow_up' and self.keep_open()):
             return
         if (self.state == 'follow_up' and self.clock() > self.window_ends) or (
                 self.state == 'listening' and self.clock() > self.listen_ends):
+            if self.state == 'listening' and not self._accepted:
+                self._accepted = True
+                if self.on_unheard is not None:
+                    self.on_unheard(self._listen_peak, self._detected)
             self.state = 'idle'
 
     async def _audio(self, frame, direction):
         self._expire()
+        if self.stop_requested:
+            self.stop_requested = False
+            await self.broadcast_interruption()
+            self.stopped()
         detected = self.detect(frame.audio)
         manual = self.listen_requested
         self.listen_requested = False
@@ -100,9 +170,16 @@ class WakeGate(FrameProcessor):
             await self._wake(frame, direction)
         elif self.state != 'idle':
             if self._held() or (self.user_speaking and self.clock() - self.turn_started > self.turn_cap_s):
-                # she is answering, or a turn this long is a TV or a monologue: silence lets the turn end
+                # She is answering, or this deliberately bounded capture has reached its limit.
                 frame = InputAudioRawFrame(audio=bytes(len(frame.audio)), sample_rate=frame.sample_rate,
                                            num_channels=frame.num_channels)
+                self.trace['silenced'] += 1
+            else:
+                self.trace['peak'] = max(self.trace['peak'], max(memoryview(frame.audio).cast('h'), default=0))
+                if self.state == 'listening' and self.clock() - self.last_wake >= UNHEARD_SKIP_S:
+                    samples = memoryview(frame.audio).cast('h')
+                    self._listen_peak = max(self._listen_peak, max(samples, default=0), -min(samples, default=0))
+            self.trace['passed'] += 1
             await self.push_frame(frame, direction)
 
     def _remember(self, frame):
@@ -116,10 +193,13 @@ class WakeGate(FrameProcessor):
         self.last_wake = self.clock()
         self.listen_ends = self.last_wake + self.listen_s
         self.hold_until = self.tools_until = 0.0
-        if self.state == 'speaking':
-            await self.broadcast_interruption()
+        self._relisten = self._relisten_follow_up = False  # a fresh wake supersedes an interrupted clarification
+        # A cloud/tool answer may still be pending after its bridge has finished,
+        # even if the follow-up window has expired back to idle.
+        await self.broadcast_interruption()
         was_idle = self.state == 'idle'
         self.state, self.follow_up = 'listening', False
+        self._accepted, self._detected, self._listen_peak = False, False, 0
         self.on_wake()  # through the pipeline the chime would count as Hollie speaking, and block the question
         if was_idle:
             for _, earlier in self.pre_roll:

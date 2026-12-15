@@ -1,13 +1,16 @@
 """Turn taking: when Hollie is silent, a turn starts when the VAD hears speech (Pipecat's usual path, so no words
 are lost); while she is speaking, only a transcribed stop word starts one (and interrupts her). The end of a turn is decided by Smart Turn v3 on short VAD silences, with a silence fallback.
 The wake word interrupts her too, through the wake gate."""
+import asyncio
+import time
 import re
 
 from pipecat.audio.turn.smart_turn.base_smart_turn import SmartTurnParams
 from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
 from pipecat.audio.vad.vad_analyzer import VADParams
-from pipecat.frames.frames import (BotStartedSpeakingFrame, BotStoppedSpeakingFrame, TranscriptionFrame,
-                                   VADUserStartedSpeakingFrame)
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.frames.frames import (BotStartedSpeakingFrame, BotStoppedSpeakingFrame, InterruptionFrame, TranscriptionFrame,
+                                   VADUserStartedSpeakingFrame, VADUserStoppedSpeakingFrame)
 from pipecat.turns.user_start.base_user_turn_start_strategy import BaseUserTurnStartStrategy
 from pipecat.turns.user_stop.turn_analyzer_user_turn_stop_strategy import TurnAnalyzerUserTurnStopStrategy
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
@@ -39,11 +42,32 @@ class StopWordStartStrategy(BaseUserTurnStartStrategy):
             self._bot_speaking = False
         elif isinstance(frame, VADUserStartedSpeakingFrame) and not self._bot_speaking:
             await self.report_user_turn_started()
+        elif isinstance(frame, TranscriptionFrame) and getattr(frame, 'hollie_barge_in', False) and frame.text.strip():
+            # live mode, talking over her: a turn even if her stop reached us first (a second start is ignored)
+            await self.report_user_turn_started()
         elif isinstance(frame, TranscriptionFrame) and frame.text.strip() and self._bot_speaking:
             if is_stop(frame.text):
                 await self.report_user_turn_started()
             else:
                 await self.trigger_reset_aggregation()  # TV or chatter over her voice: forget it
+
+
+class BoostedSilero(SileroVADAnalyzer):
+    """Silero hearing the mic boosted (only the detector: speech-to-text keeps the plain audio). Quiet speech from
+    across the room scored under Silero's threshold (field 2026-12-12); see tests BoostedSileroTests."""
+
+    def __init__(self, *, gain, **kwargs):
+        super().__init__(**kwargs)
+        self.gain = gain
+
+    def voice_confidence(self, buffer):
+        import numpy as np
+        loud = np.clip(np.frombuffer(buffer, np.int16).astype(np.float32) * self.gain, -32768, 32767)
+        return super().voice_confidence(loud.astype(np.int16).tobytes())
+
+
+def turn_aggregator_vad(settings):
+    return BoostedSilero(gain=settings.vad_gain, params=vad_params(settings))
 
 
 def vad_params(settings):
@@ -52,7 +76,105 @@ def vad_params(settings):
     return VADParams(confidence=0.5, stop_secs=settings.vad_stop_s, min_volume=0.0)
 
 
+# A finished sentence as Whisper punctuates it: final 。？！?! (not "." : English Whisper ends thinking pauses with it)
+TEXT_DONE = re.compile(r'[。？！?!]["”’\')）]*\s*$')
+
+
+class PatientTurnStopStrategy(TurnAnalyzerUserTurnStopStrategy):
+    """Allow thinking pauses on long turns without delaying every short question.
+
+    Smart Turn often calls a finished Mandarin question unfinished (then the turn waits its 6 s fallback): when the
+    final transcript after the person stopped is a finished sentence, the turn ends after `text_done_s` of silence."""
+    def __init__(self, *, min_silence_s=.8, long_silence_s=3, long_after_s=15, text_done_s=1.2, clock=time.monotonic,
+                 **kwargs):
+        super().__init__(**kwargs)
+        self.min_silence_s, self.long_silence_s, self.long_after_s = min_silence_s, long_silence_s, long_after_s
+        self.text_done_s = text_done_s
+        self.clock = clock
+        self._began = None
+        self._earliest_stop = 0.0
+        self._stopped_at = None
+        self._patient_task = None
+
+    @property
+    def decision_scheduled(self):
+        return self._patient_task is not None and not self._patient_task.done()
+
+    async def _cancel_patient(self):
+        task, self._patient_task = self._patient_task, None
+        if task is not None and task is not asyncio.current_task():
+            await self.task_manager.cancel_task(task)
+
+    async def handle_user_turn_started(self):
+        await self._cancel_patient()
+        self._began = self.clock()
+        await super().handle_user_turn_started()
+
+    async def handle_user_turn_stopped(self):
+        await self._cancel_patient()
+        self._began = None
+        await super().handle_user_turn_stopped()
+
+    async def process_frame(self, frame):
+        if isinstance(frame, (VADUserStartedSpeakingFrame, InterruptionFrame, BotStartedSpeakingFrame)):
+            await self._cancel_patient()
+            if isinstance(frame, VADUserStartedSpeakingFrame) and self._began is None:
+                self._began = self.clock()
+        elif isinstance(frame, VADUserStoppedSpeakingFrame):
+            elapsed = self.clock() - self._began if self._began is not None else 0
+            minimum = self.long_silence_s if elapsed >= self.long_after_s else self.min_silence_s
+            self._earliest_stop = self.clock() + max(0, minimum - frame.stop_secs)
+            self._stopped_at = self.clock() - frame.stop_secs
+        elif (isinstance(frame, TranscriptionFrame) and getattr(frame, 'hollie_barge_in', False)
+              and not self._vad_user_speaking):
+            # Live mode: Whisper's text of speech over her arrives after the speech ended, and starts the turn. That
+            # start cleared the speech-ended state, so the turn would wait for an end that already passed (30 s).
+            self._vad_stopped = self._turn_complete = True
+            self._stopped_at = self._earliest_stop = self.clock()
+        await super().process_frame(frame)
+
+    async def _handle_transcription(self, frame):
+        await super()._handle_transcription(frame)
+        if (self._vad_stopped and not self._vad_user_speaking and not self._turn_complete and frame.finalized
+                and self._stopped_at is not None and TEXT_DONE.search(frame.text or '')):
+            self._turn_complete = True
+            self._earliest_stop = max(self._earliest_stop, self._stopped_at + self.text_done_s)
+            await self._maybe_report_user_turn_stopped()
+
+    async def report_user_turn_stopped(self, **kwargs):
+        if self._vad_user_speaking:
+            return
+        delay = self._earliest_stop - self.clock()
+        if delay <= 0:
+            await super().report_user_turn_stopped(**kwargs)
+        elif not self.decision_scheduled:
+            async def finish():
+                try:
+                    await asyncio.sleep(delay)
+                    if not self._vad_user_speaking:
+                        await super(PatientTurnStopStrategy, self).report_user_turn_stopped(**kwargs)
+                finally:
+                    if self._patient_task is asyncio.current_task():
+                        self._patient_task = None
+            self._patient_task = self.task_manager.create_task(finish(), f'{self}::patient-stop')
+
+    async def cleanup(self):
+        await self._cancel_patient()
+        await super().cleanup()
+
+
 def turn_strategies(settings):
     analyzer = LocalSmartTurnAnalyzerV3(params=SmartTurnParams(stop_secs=settings.turn_fallback_s))
     return UserTurnStrategies(start=[StopWordStartStrategy()],
-                              stop=[TurnAnalyzerUserTurnStopStrategy(turn_analyzer=analyzer)])
+                              stop=[PatientTurnStopStrategy(turn_analyzer=analyzer, min_silence_s=settings.turn_min_silence_s,
+                                                            long_silence_s=settings.turn_long_silence_s,
+                                                            long_after_s=settings.turn_long_after_s,
+                                                            text_done_s=getattr(settings, 'turn_text_done_s', 1.2))])
+
+
+def user_aggregator_params(settings):
+    """Keep a turn open while local Whisper finishes; finalized text still releases immediately."""
+    from pipecat.processors.aggregators.llm_response_universal import LLMUserAggregatorParams
+    return LLMUserAggregatorParams(vad_analyzer=turn_aggregator_vad(settings),
+                                   user_turn_strategies=turn_strategies(settings),
+                                   user_turn_stop_timeout=settings.stt_wait_s + 1.0)

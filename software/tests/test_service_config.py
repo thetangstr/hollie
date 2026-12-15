@@ -10,7 +10,7 @@ from hollie_assistant.service_config import ServiceSettings
 class ServiceSettingsTests(unittest.TestCase):
     def test_defaults_validate(self):
         s = ServiceSettings().validate()
-        self.assertEqual(s.model, 'gemini-3.8-flash-low')
+        self.assertEqual(s.model, 'gemini-4-hydrogen-low')
         self.assertEqual(s.wake_names, ['hey_hollie'])
         self.assertEqual(s.reserve_percent, 20.0)
         self.assertEqual(s.calendar_token_file, s.home/'secrets/calendar-token.json')
@@ -33,6 +33,12 @@ class ServiceSettingsTests(unittest.TestCase):
     def test_rejects_non_gemini_model(self):
         with self.assertRaises(ConfigError):
             ServiceSettings(model='claude-opus-5-5-low').validate()
+
+    def test_reserve_model_is_claude_on_the_allowance(self):
+        self.assertEqual(ServiceSettings().reserve_model, 'claude-sonnet-5-5-low')
+        ServiceSettings(reserve_model='').validate()  # off
+        with self.assertRaises(ConfigError):
+            ServiceSettings(reserve_model='some-paid-model').validate()
 
     def test_rejects_timeout_over_60(self):
         with self.assertRaises(ConfigError):
