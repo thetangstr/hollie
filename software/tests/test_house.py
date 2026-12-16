@@ -55,11 +55,13 @@ class CatalogTests(unittest.TestCase):
         h, _ = house()
         self.assertEqual(sorted(h.devices), ['Hallway Thermostat', 'Hallway speaker', 'Kitchen Main Lights',
                                              'Office Main Lights', 'Robo Vac'])
-        self.assertEqual(h.rooms, {'Kitchen': ('vacuum.robo', 16), 'Living room': ('vacuum.robo', 19)})
+        self.assertEqual(h.rooms, {})  # no owner-configured areas: no rooms, whatever the vacuum's own map says
         self.assertTrue(h.ready)
 
     def test_the_tool_lists_devices_rooms_and_actions(self):
         h, _ = house()
+        h.roborock_vacuum, h.roborock_areas = 'vacuum.robo', {'Kitchen': 'kitchen', 'Living room': 'living_room'}
+        h.refresh()
         fn = h.tool()['function']
         self.assertEqual(fn['name'], 'control_home')
         props = fn['parameters']['properties']
@@ -101,11 +103,12 @@ class CatalogTests(unittest.TestCase):
         self.assertTrue(h.refresh())
         self.assertIn('Office Main Lights', h.devices)
 
-    def test_a_failed_maps_call_keeps_the_last_rooms(self):
+    def test_rooms_are_the_owner_labelled_areas_only(self):
         h, ha = house()
-        ha.maps = None  # get_maps now fails
+        h.roborock_vacuum, h.roborock_areas = 'vacuum.robo', {'Kitchen': 'kitchen'}
+        ha.maps = None  # the vacuum's own map is never asked for
         self.assertTrue(h.refresh())
-        self.assertEqual(h.rooms, {'Kitchen': ('vacuum.robo', 16), 'Living room': ('vacuum.robo', 19)})
+        self.assertEqual(h.rooms, {'Kitchen': ('vacuum.robo', 'kitchen')})
 
     def test_failed_refresh_keeps_the_last_catalog(self):
         h, ha = house()
@@ -143,11 +146,10 @@ class ActTests(unittest.TestCase):
         self.assertEqual(posts, [('/api/services/media_player/volume_set',
                                   {'entity_id': ['media_player.hall_a', 'media_player.hall_b'], 'volume_level': 0.3})])
 
-    def test_clean_rooms(self):
+    def test_clean_rooms_without_configured_areas_sends_nothing(self):
         said, posts = self.act({'action': 'clean_rooms', 'rooms': ['Kitchen', 'Living room']})
-        self.assertEqual(posts, [('/api/services/vacuum/send_command',
-                                  {'entity_id': ['vacuum.robo'], 'command': 'app_segment_clean', 'params': [16, 19]})])
-        self.assertEqual(said, 'Cleaning the Kitchen and the Living room.')
+        self.assertEqual(posts, [])
+        self.assertEqual(said, "I can't find Kitchen on the vacuum's room map, so I haven't sent a cleaning command.")
 
     def test_vacuum_start_stop_dock_need_no_device_name(self):
         for action, service, said in (('start', 'start', 'Started the Robo Vac.'), ('stop', 'stop', 'Stopped the Robo Vac.'),

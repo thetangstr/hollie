@@ -1,0 +1,40 @@
+name: tests
+
+# Unit tests on every pull request and on main. The scorecard (tools/great.py) and deploys stay on
+# the Mini: they need the house, the microphone rig and the MacBook's model.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    runs-on: macos-15  # Apple silicon, like the Mini (mlx needs it)
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: software
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: 'software/**/requirements.txt'
+      - name: Install dependencies (as software/deploy/pipecat_venv.sh does)
+        run: |
+          brew list portaudio >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install -q portaudio
+          uv venv --python "$(command -v python)" .venv
+          CFLAGS=-I/opt/homebrew/include LDFLAGS=-L/opt/homebrew/lib \
+            uv pip install --python .venv/bin/python -r hollie_pipecat/requirements.txt -r requirements.txt
+      - name: Unit tests
+        run: PYTHONPATH=.:tests/hp_tests .venv/bin/python -m unittest discover -s tests -p "test_*.py" -t tests
