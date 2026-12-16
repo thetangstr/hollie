@@ -18,6 +18,8 @@ jobs:
   unit:
     runs-on: macos-15  # Apple silicon, like the Mini (mlx needs it)
     timeout-minutes: 30
+    env:
+      TZ: America/Los_Angeles  # the house's time zone: conversations are dated in local time
     defaults:
       run:
         working-directory: software

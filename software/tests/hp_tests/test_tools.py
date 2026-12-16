@@ -255,6 +255,20 @@ class RegisterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(asked, ['Springfield, Illinois', 'Tokyo'])  # home asked once (kept ten minutes), Tokyo once
         self.assertEqual(p.results[0][0], 'Weather for Tokyo.')
 
+    async def test_weather_works_right_after_the_mac_starts(self):
+        # CI, 2026-12-15: a place never looked up counted as looked up at clock 0, and the clock counts from boot,
+        # so for ten minutes after a restart every weather question got an empty answer.
+        from unittest import mock
+        from hollie_pipecat import tools
+        llm = FakeLLM()
+        with mock.patch.object(tools, 'weather_context', lambda place, fetch, today, cache: f'Weather for {place}.'), \
+                mock.patch.object(tools.time, 'monotonic', lambda: 5.0):  # five seconds after boot
+            tools.register_fast_tools(llm, None, None, ServiceSettings(home_location='Springfield'),
+                                      follow_up=lambda: False)
+            p = Params(llm, {}, "What's the weather?")
+            await llm.handlers['get_weather'](p)
+        self.assertEqual(p.results[0][0], 'Weather for Springfield.')
+
     async def test_slow_lookups_say_a_bridge_first(self):
         # Live, 2026-12-14: weather 7.0 s and calendar 7.7 s median to first sound, silent while she looked it up.
         from unittest import mock

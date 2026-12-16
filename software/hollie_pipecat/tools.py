@@ -565,7 +565,7 @@ def register_fast_tools(llm, house, calendar, settings, follow_up, facts=None):
         if not place:
             await params.result_callback("I don't know where home is yet.")
             return
-        when, text = recent.get(place, (0.0, ''))
+        when, text = recent.get(place, (float('-inf'), ''))  # never looked up (the clock starts at boot, not at 0)
         if time.monotonic() - when > 600:
             await _check(params)
             text = await asyncio.to_thread(weather_context, place, fetch_json, local_day(0, settings.timezone), places)
