@@ -659,7 +659,7 @@ async def run(settings, rig=None):  # pragma: no cover - the live service; parts
                     continue
                 memory.close_idle()
                 for episode in memory.pending(1):  # one a minute: a live question never queues behind several
-                    result = distill_one(memory, episode, ask_studio)
+                    result = distill_one(memory, episode, ask_studio, max_parts=1)  # a long one: a part a minute
                     log.info('memory distilled episode=%d %s', episode['id'], result)
                 if gate.state == 'idle' and enrich(memory, ask_studio, limit=2):
                     log.info('memory questions written for new facts')

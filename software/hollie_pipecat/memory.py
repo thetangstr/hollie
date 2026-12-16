@@ -18,7 +18,7 @@ from pathlib import Path
 KINDS = ('preference', 'person', 'household', 'project', 'decision', 'open_item', 'secret', 'object_location',
          'contact')  # contact: someone from Donna's contacts, recalled only when asked about
 ALWAYS_ON = ('preference', 'person')
-RETRY_S, MAX_ATTEMPTS = 600.0, 5
+RETRY_S, MAX_RETRY_S = 600.0, 6 * 3600.0  # a failed conversation waits 10, 20, 30... minutes, at most 6 hours
 
 _KEY = (r"(?:pass(?:word|code|wd)s?|pins?(?:\s+(?:number|code))?|(?<!zip )(?<!area )(?<!post )codes?(?!\s*(?:review|base|change))"
         r"|combinations?|ssn|social security(?: number)?)")
@@ -122,6 +122,12 @@ class MemoryStore:
             if 'asks' not in {r['name'] for r in self.db.execute('PRAGMA table_info(facts)')}:
                 # Questions a person might ask about the fact, both languages (distill.enrich), searched with it.
                 self.db.execute("ALTER TABLE facts ADD COLUMN asks TEXT NOT NULL DEFAULT ''")
+            if 'turns_done' not in {r['name'] for r in self.db.execute('PRAGMA table_info(episodes)')}:
+                # How many of a long conversation's turns are distilled already, so a retry resumes (2026-12-15).
+                self.db.execute('ALTER TABLE episodes ADD COLUMN turns_done INTEGER NOT NULL DEFAULT 0')
+                # Conversations the old code gave up on after 5 failures are tried again.
+                self.db.execute("UPDATE episodes SET distilled=0, attempts=0, retry_after=0 "
+                                "WHERE source='hollie' AND distilled=1 AND last_error!=''")
         for wal in (self.path.with_name(self.path.name + '-wal'), self.path.with_name(self.path.name + '-shm')):
             if wal.exists():
                 os.chmod(wal, 0o600)
@@ -168,9 +174,14 @@ class MemoryStore:
                 return
             row = self.db.execute('SELECT attempts FROM episodes WHERE id=?', (episode_id,)).fetchone()
             attempts = (row['attempts'] if row else 0) + 1
-            self.db.execute('UPDATE episodes SET attempts=?, retry_after=?, last_error=?, distilled=? WHERE id=?',
-                            (attempts, self.clock() + RETRY_S * attempts, error[:200],
-                             1 if attempts >= MAX_ATTEMPTS else 0, episode_id))
+            # Never given up: what was said to her is only remembered through here (2026-12-15).
+            self.db.execute('UPDATE episodes SET attempts=?, retry_after=?, last_error=? WHERE id=?',
+                            (attempts, self.clock() + min(RETRY_S * attempts, MAX_RETRY_S), error[:200], episode_id))
+
+    def mark_turns_done(self, episode_id, turns):
+        """The first `turns` turns of a long conversation are distilled."""
+        with self.lock, self.db:
+            self.db.execute('UPDATE episodes SET turns_done=?, attempts=0 WHERE id=?', (turns, episode_id))
 
     def add_episode(self, text, started_at, ended_at, source='hollie', title='', ext_id=None):
         with self.lock, self.db:
@@ -271,14 +282,23 @@ class MemoryStore:
     def forget_undistilled(self, said):
         """'Forget that ...' before the conversation was distilled: no fact yet, so the turns where the person said
         it (said(text) is True) are removed from the conversations not yet distilled. Returns how many."""
-        n = 0
+        n, learned = 0, set()
         with self.lock, self.db:
-            for row in self.db.execute("SELECT id, text FROM episodes WHERE source='hollie' AND distilled=0").fetchall():
+            for row in self.db.execute("SELECT id, text, turns_done FROM episodes "
+                                       "WHERE source='hollie' AND distilled=0").fetchall():
                 turns = turns_of(row['text'])
-                kept = ['Person: [forgotten]\n' if t.startswith('Person:') and said(t) else t for t in turns]
-                if kept != turns:
-                    n += sum(a != b for a, b in zip(kept, turns))
+                hit = [i for i, t in enumerate(turns) if t.startswith('Person:') and said(t)]
+                for i in (i for i in hit if i < row['turns_done']):  # in a part already distilled (2026-12-15)
+                    person = norm(turns[i].split('\nHollie: ')[0])
+                    for ev in self.db.execute('SELECT fact_id, quote FROM evidence WHERE episode_id=?', (row['id'],)):
+                        if len(norm(ev['quote'])) >= 4 and norm(ev['quote']) in person:
+                            learned.add(ev['fact_id'])
+                if hit:
+                    n += len(hit)
+                    kept = ['Person: [forgotten]\n' if i in hit else t for i, t in enumerate(turns)]
                     self.db.execute('UPDATE episodes SET text=? WHERE id=?', (''.join(kept), row['id']))
+            for fact_id in learned:
+                self.retract(fact_id)
         return n
 
     def delete_fact(self, fact_id):
