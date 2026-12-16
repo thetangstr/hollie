@@ -829,7 +829,7 @@ async def run(settings, rig=None):  # pragma: no cover - the live service; parts
     if b.fast_brain_url:  # an English slip answering a Mandarin question is said in Mandarin (2026-12-15)
         from .tools import studio_translator
         parts.claim.translate = studio_translator(b.fast_brain_url, b.fast_brain_token, what='spoken reply',
-                                                  max_tokens=300)
+                                                  max_tokens=300, timeout_s=6.0)  # a whole reply
 
     def on_gate_error(msg):
         log.info('%s', msg)  # names the exception type only, never the words

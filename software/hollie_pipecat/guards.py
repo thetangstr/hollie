@@ -384,10 +384,12 @@ class ClaimGuard(FrameProcessor):
             return
         cjk = bool(re.search(r'[\u4e00-\u9fff]', done))
         zh = cjk or self.zh_turn  # her stand-in lines follow the question, whatever the model wrote
-        if (self.zh_turn and not cjk and self.translate is not None and not CLAIM.search(done)
+        if (self.zh_turn and (self.english or not cjk) and self.translate is not None and not CLAIM.search(done)
+                and not (cjk and any(zh_claim(x) for x in re.split(r'(?<=[。！？!?])', done) if x.strip()))
                 and not MEMORY_PROMISE.search(done) and not (self.memory and _secret(done))):
-            # 2026-12-15: "我妈妈几点到家？" was answered in English despite the prompt. The English is held and said
-            # in Mandarin in one go: whole, so "6 p.m." or "21.5" isn't cut, and once the model has finished.
+            # 2026-12-15: "我妈妈几点到家？" was answered in English despite the prompt. From the first English
+            # sentence on, the reply is held and said in Mandarin in one go: whole, so "6 p.m." or "21.5" isn't cut,
+            # and once the model has finished, so the translation doesn't compete with it for the Studio.
             self.english += done
             return
         await self._say_english()

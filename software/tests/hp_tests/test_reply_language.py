@@ -35,8 +35,16 @@ class ReplyLanguageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(said, '好的。')
 
     async def test_english_before_a_mandarin_sentence_is_said_first_and_in_order(self):
-        said = await self.reply('I am not sure. ', '你可以问问她。', translate=lambda text: '我不确定。')
-        self.assertEqual(said.replace(' ', ''), '我不确定。你可以问问她。')  # the space between them isn't spoken
+        seen = []
+        said = await self.reply('I am not sure. ', '你可以问问她。',
+                                translate=lambda text: seen.append(text) or text.replace('I am not sure.', '我不确定。'))
+        self.assertEqual(seen, ['I am not sure. 你可以问问她。'])  # held from the first English on: one translation
+        self.assertEqual(said.replace(' ', ''), '我不确定。你可以问问她。')
+
+    async def test_a_time_in_a_mixed_reply_is_not_cut(self):
+        seen = []
+        await self.reply('She gets home at 6 p.', 'm. 她很准时。', translate=lambda text: seen.append(text) or '她下午六点到家，很准时。')
+        self.assertEqual(seen, ['She gets home at 6 p.m. 她很准时。'])
 
     async def test_a_failed_translation_keeps_the_english_as_it_was(self):
         def broken(text):
