@@ -143,5 +143,18 @@ class LongConversationTests(unittest.TestCase):
         self.assertEqual([e['id'] for e in self.m.pending()], [ep])
 
 
+    def test_forgotten_while_the_model_reads_the_part_is_not_learned(self):
+        ep = self.m.add_turn('I prefer Celsius for the temperature.', 'Okay.')
+        self.t[0] += 2000
+        self.m.close_idle()
+        ask = self.asker()
+
+        def slow_model(messages):  # up to 90 s on the MacBook; meanwhile "forget that I prefer Celsius"
+            self.m.forget_undistilled(lambda turn: 'Celsius' in turn)
+            return ask(messages)
+        distill_one(self.m, self.m.episode(ep), slow_model)
+        self.assertEqual(self.assertions(), [])
+
+
 if __name__ == '__main__':
     unittest.main()

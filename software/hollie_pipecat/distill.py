@@ -133,7 +133,9 @@ def distill_one(store, episode, ask, known_limit=10, max_parts=None):
         messages = [{'role': 'system', 'content': PROMPT},
                     {'role': 'user', 'content': json.dumps(data, ensure_ascii=False)}]
         try:
-            counts = apply_ops(store, episode, parse_ops(ask(messages)), [f['id'] for f in known])
+            reply = ask(messages)
+            # As it is now, not as it was sent: a "forget that" may have come while the model read it.
+            counts = apply_ops(store, store.episode(episode['id']) or episode, parse_ops(reply), [f['id'] for f in known])
         except Exception as exc:  # never stuck on one episode: it fails, backs off and is tried again later
             store.mark_distilled(episode['id'], error=type(exc).__name__)
             return {'error': type(exc).__name__}
