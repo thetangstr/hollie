@@ -122,6 +122,14 @@ class WakeGate(FrameProcessor):
         self._relisten_reply = reply
         self.answered()  # she asked "Yes?"
 
+    def hold_on(self):
+        """"Wait" / "hold on" over her: once she stops, listen for what comes next (never wake-word authority)."""
+        if self.state == 'speaking':
+            self.expect_reply(follow_up=True)
+        else:
+            self.state, self.follow_up, self._accepted = 'listening', True, True
+            self.listen_ends = self.clock() + self.listen_s
+
     def hold(self):
         """A question was accepted: until Hollie speaks (or hold_s passes), pass silence instead of the room."""
         self.hold_until = self.clock() + self.hold_s

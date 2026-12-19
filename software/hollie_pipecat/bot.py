@@ -712,7 +712,7 @@ async def run(settings, rig=None):  # pragma: no cover - the live service; parts
                         studio_up=lambda: health.studio_up)
 
     context = LLMContext(messages=[{'role': 'system', 'content': SYSTEM}])
-    aggregators = LLMContextAggregatorPair(context, user_params=user_aggregator_params(settings))
+    aggregators = LLMContextAggregatorPair(context, user_params=user_aggregator_params(settings, said=lambda: live.said))
     hearing = HearingLog(b.hearing_dir, b.debug_keep)
     timer = Timer(path=b.state_dir/'timer.json')
     stt = make_stt(settings)
@@ -833,6 +833,7 @@ async def run(settings, rig=None):  # pragma: no cover - the live service; parts
         dash.emit('error', msg)
     parts.directed.on_error = on_gate_error
     parts.directed.on_overheard = gate.close_window
+    parts.directed.on_wait = gate.hold_on
 
     dash_server = None
     if settings.dashboard_port > 0:

@@ -17,12 +17,28 @@ from pipecat.turns.user_stop.turn_analyzer_user_turn_stop_strategy import TurnAn
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
 
 from hollie_assistant.router import normalize
+from .live import barge_in
 
 STOP_WORDS = ('stop', '停', '停下', '别说了', '算了')
 # Seconds of microphone audio a voice must keep going over her, after the detector first hears it (itself 0.2 s
 # in), before she stops: a cough ends before the detector's own 0.25 s stop wait would let this through.
 TALK_OVER_S = 0.5
 _ENGLISH = re.compile(r'\b(' + '|'.join(w for w in STOP_WORDS if w.isascii()) + r')\b')
+
+
+# "Wait" / "hold on" (owner, 2026-12-18): stop her like "stop" does, but keep listening for what comes next.
+WAIT = re.compile(r"\b(?:wait(?!\s+times?\b)|hold on|hang on|one sec(?:ond)?|one moment|just a (?:sec(?:ond)?|moment|minute)"
+                  r"|pause)\b|等一下|等等|稍等|等会儿|等一会", re.I)
+_WAIT_REST = re.compile(r"\b(?:a|sec(?:ond)?|minute|moment|please|hollie|holly|hey|ok(?:ay)?|um|uh)\b|[^\w]|_", re.I)
+
+
+def is_wait(text):
+    return bool(WAIT.search(text or ''))
+
+
+def only_wait(text):
+    """"Hold on." / "Wait, wait." / "等一下。": nothing else to answer."""
+    return is_wait(text) and not _WAIT_REST.sub('', WAIT.sub('', text))
 
 
 def is_stop(text):
@@ -32,9 +48,10 @@ def is_stop(text):
 
 
 class StopWordStartStrategy(BaseUserTurnStartStrategy):
-    def __init__(self, talk_over_s=TALK_OVER_S, **kwargs):
+    def __init__(self, talk_over_s=TALK_OVER_S, said=lambda: (), **kwargs):
         super().__init__(**kwargs)
         self.talk_over_s = talk_over_s
+        self.said = said  # her latest sentences, so her own "wait" coming back through the echo doesn't stop her
         self._bot_speaking = False
         self._over = None  # seconds of audio heard since a voice started over her, or None
 
@@ -63,7 +80,7 @@ class StopWordStartStrategy(BaseUserTurnStartStrategy):
             # live mode, talking over her: a turn even if her stop reached us first (a second start is ignored)
             await self.report_user_turn_started()
         elif isinstance(frame, TranscriptionFrame) and frame.text.strip() and self._bot_speaking:
-            if is_stop(frame.text):
+            if is_stop(frame.text) or (is_wait(frame.text) and barge_in(frame.text, self.said(), min_units=1)):
                 await self.report_user_turn_started()
             else:
                 await self.trigger_reset_aggregation()  # TV or chatter over her voice: forget it
@@ -180,20 +197,20 @@ class PatientTurnStopStrategy(TurnAnalyzerUserTurnStopStrategy):
         await super().cleanup()
 
 
-def turn_strategies(settings):
+def turn_strategies(settings, said=lambda: ()):
     analyzer = LocalSmartTurnAnalyzerV3(params=SmartTurnParams(stop_secs=settings.turn_fallback_s))
-    return UserTurnStrategies(start=[StopWordStartStrategy()],
+    return UserTurnStrategies(start=[StopWordStartStrategy(said=said)],
                               stop=[PatientTurnStopStrategy(turn_analyzer=analyzer, min_silence_s=settings.turn_min_silence_s,
                                                             long_silence_s=settings.turn_long_silence_s,
                                                             long_after_s=settings.turn_long_after_s,
                                                             text_done_s=getattr(settings, 'turn_text_done_s', 1.2))])
 
 
-def user_aggregator_params(settings):
+def user_aggregator_params(settings, said=lambda: ()):
     """Keep a turn open while local Whisper finishes; finalized text still releases immediately."""
     from pipecat.processors.aggregators.llm_response_universal import LLMUserAggregatorParams
     # empty_user_turn=None: a turn with no words never makes her ask "could you repeat that?" (Pipecat's default for
     # a turn that interrupted her): someone who stopped her with a cough or "okay" wanted her to stop.
     return LLMUserAggregatorParams(vad_analyzer=turn_aggregator_vad(settings),
-                                   user_turn_strategies=turn_strategies(settings), empty_user_turn=None,
+                                   user_turn_strategies=turn_strategies(settings, said), empty_user_turn=None,
                                    user_turn_stop_timeout=settings.stt_wait_s + 1.0)

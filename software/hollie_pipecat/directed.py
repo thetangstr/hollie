@@ -19,6 +19,7 @@ from hollie_assistant.service import STT_NOISE
 
 from .stt import stt_confidence
 from .live import barge_in, is_end
+from .turns import is_wait, only_wait
 from .turns import is_stop
 
 FILLERS = {'um', 'uh', 'umm', 'hmm', 'so', 'yeah', 'yeah so', 'well', 'er', 'ah', 'oh', 'and', '嗯', '呃', '那个'}
@@ -138,6 +139,7 @@ class DirectedGate(FrameProcessor):
         self.on_verdict = None  # optional (verdict, text) callback: the turn log records silenced and asked turns
         self.on_error = None  # optional (message) callback: a failed follow-up check is logged, never silent
         self.on_overheard = None  # optional () callback: the classifier judged follow-up speech not for her
+        self.on_wait = None  # optional () callback: "hold on" said over her: keep listening for what comes next
         self._said_no = False
 
     def _judge_interruption(self, text):
@@ -183,18 +185,30 @@ class DirectedGate(FrameProcessor):
             await self.push_frame(frame, direction)
             return
         live = self.live is not None and self.live.active
-        if self.speaking and not (live and (is_end(frame.text) or barge_in(frame.text, self.live.said))):
+        said = self.live.said if self.live is not None else ()
+        if self.speaking and is_wait(frame.text) and barge_in(frame.text, said, min_units=1):
+            self._interrupted_at = self.clock()  # "wait" / "hold on" over her (not her own echo) stops her
+        if self.speaking and self._interrupted_at is None and not (
+                live and (is_end(frame.text) or barge_in(frame.text, self.live.said))):
             return  # her own echo or the room talking over her: not a question (the wake word still interrupts)
+        # (a turn that started over her has stopped her: its words can arrive before her voice has actually stopped)
         nsp, alp = stt_confidence(frame)
         follow_up = self.follow_up()
         self.last_follow_up = follow_up and not bool(NAMED.match(frame.text))
         if live and self.speaking:
             self.last_follow_up = True  # talking over her is never wake-word authority, whatever started her answer
         self._said_no = False
-        interrupted = (follow_up and self._interrupted_at is not None
-                       and self.clock() - self._interrupted_at < INTERRUPTION_FRESH_S)
+        fresh = self._interrupted_at is not None and self.clock() - self._interrupted_at < INTERRUPTION_FRESH_S
+        # a wake word said over her (after the turn that stopped her began) makes it an ordinary woken question
+        interrupted = fresh and self.since_wake() > self.clock() - self._interrupted_at + 1.0
         self._interrupted_at = None  # only the next thing they say is the interruption
-        if interrupted and not barge_in(frame.text, self.live.said if self.live is not None else (), min_units=1):
+        if interrupted and not NAMED.match(frame.text):
+            self.last_follow_up = True  # never wake-word authority, even while her woken answer is still playing
+        if interrupted and only_wait(frame.text):
+            verdict = 'silent'  # "hold on": she has stopped; listen for what comes next
+            if self.on_wait is not None:
+                self.on_wait()
+        elif interrupted and not barge_in(frame.text, said, min_units=1):
             verdict = 'silent'  # "okay", "mm-hm" or her own echo: she has stopped, and that was all they wanted
         elif live:
             self.live.touch()

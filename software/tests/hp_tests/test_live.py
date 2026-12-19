@@ -137,7 +137,8 @@ class StartStrategyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.started([BotStartedSpeakingFrame(), BotStoppedSpeakingFrame(), frame]), (1, 0))
 
     async def test_unmarked_speech_over_her_is_still_dropped(self):
-        frame = TranscriptionFrame('Wait, what about a double rainbow?', '', '')
+        # (not "Wait, ...": since 2026-12-18 "wait" and "hold on" stop her, like "stop")
+        frame = TranscriptionFrame('And what about a double rainbow?', '', '')
         self.assertEqual(await self.started([BotStartedSpeakingFrame(), frame]), (0, 1))
 
 

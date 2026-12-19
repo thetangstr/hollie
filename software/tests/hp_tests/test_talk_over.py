@@ -231,6 +231,19 @@ class InterruptionJudgedTests(unittest.IsolatedAsyncioTestCase):
         await self.run_after(self.gate(), 'And tomorrow?', interrupted=False)
         self.assertEqual((self.asked, self.followed), ([], ['And tomorrow?']))
 
+    async def test_words_transcribed_before_her_voice_has_stopped_are_kept(self):
+        """Mini self test 2026-12-18: the interrupter's transcript came 0.7 s before her BotStopped and was dropped as
+        speech over her, so she stopped and said nothing."""
+        g = self.gate()
+        (frame,) = await self.run_after(g, "Wait. What's the weather tomorrow?",
+                                        frames=[BotStartedSpeakingFrame(), UserStartedSpeakingFrame()])
+        self.assertEqual(self.asked, ["Wait. What's the weather tomorrow?"])
+        self.assertTrue(frame.hollie_follow_up)
+
+    async def test_speech_over_her_without_a_turn_is_still_dropped(self):
+        self.assertEqual(await self.run_after(self.gate(), 'And now the news.', frames=[BotStartedSpeakingFrame()]), [])
+        self.assertEqual((self.asked, self.followed), ([], []))
+
     async def test_answering_her_closing_question_as_she_finishes_is_not_an_interruption(self):
         """Review 2026-12-18: "Kitchen." said over the end of "Kitchen or living room?" was dropped as her echo."""
         await self.run_after(self.gate(), 'Kitchen.', interrupted=False)
@@ -245,6 +258,92 @@ class InterruptionJudgedTests(unittest.IsolatedAsyncioTestCase):
     async def test_an_interruption_is_only_fresh_for_a_while(self):
         await self.run_after(self.gate(), 'And tomorrow?', later=30.0)
         self.assertEqual((self.asked, self.followed), ([], ['And tomorrow?']))
+
+
+
+class WaitWordTests(unittest.IsolatedAsyncioTestCase):
+    """Owner, 2026-12-18: "for interruptions, it should listen to key words, like stop, wait, hold on". Unlike "stop"
+    (asleep until the wake word), "wait" and "hold on" stop her and keep her listening."""
+
+    def test_wait_words(self):
+        from hollie_pipecat.turns import is_wait, only_wait
+        for text in ('Wait.', 'Hold on, what about Friday?', 'Hang on a sec.', 'One sec.', 'Pause.', '等一下', '等等，那周五呢？',
+                     '稍等'):
+            self.assertTrue(is_wait(text), text)
+        for text in ('What is the waiting time?', 'Hold the door.', '他在等车', 'I paused the movie earlier.'):
+            self.assertFalse(is_wait(text), text)
+        self.assertTrue(only_wait('Hold on.'))
+        self.assertTrue(only_wait('Wait, wait.'))
+        self.assertTrue(only_wait('等一下。'))
+        self.assertFalse(only_wait('Hold on, what about Friday?'))
+
+    async def strategy_started(self, text, said=()):
+        from pipecat.frames.frames import TranscriptionFrame
+        from hollie_pipecat.turns import StopWordStartStrategy
+        s, started = StopWordStartStrategy(said=lambda: said), []
+
+        @s.event_handler('on_user_turn_started')
+        async def on_started(strategy, params):
+            started.append(params)
+        for f in (BotStartedSpeakingFrame(), TranscriptionFrame(text, '', '')):
+            await s.process_frame(f)
+        return len(started)
+
+    async def test_a_wait_word_over_her_stops_her(self):
+        self.assertEqual(await self.strategy_started('Hold on.'), 1)
+        self.assertEqual(await self.strategy_started('等一下'), 1)
+
+    async def test_her_own_wait_coming_back_through_the_echo_does_not(self):
+        said = ['Wait times at the clinic are long on Mondays.']
+        self.assertEqual(await self.strategy_started('wait times at the clinic', said), 0)
+
+    def gate(self):
+        from hollie_pipecat.directed import DirectedGate
+        from hollie_pipecat.live import LiveMode
+        self.asked, self.waited = [], []
+        # follow_up False: her woken answer is still playing (the gate's flag flips only when she stops)
+        g = DirectedGate(lambda: False, lambda text, previous: False, lambda: None, live=LiveMode(),
+                         classify_interruption=lambda text, previous: self.asked.append(text) or True)
+        g.on_wait = lambda: self.waited.append(1)
+        return g
+
+    async def say_over_her(self, g, text):
+        from pipecat.frames.frames import TranscriptionFrame
+        from pipecat.processors.frame_processor import FrameDirection
+        await g.process_frame(BotStartedSpeakingFrame(), FrameDirection.UPSTREAM)
+        passed = []
+
+        async def push(frame, direction=None):
+            passed.append(frame)
+        g.push_frame = push
+        await g.process_frame(TranscriptionFrame(text, '', ''), FrameDirection.DOWNSTREAM)
+        return [f for f in passed if isinstance(f, TranscriptionFrame)]
+
+    async def test_hold_on_alone_keeps_her_listening_without_answering(self):
+        g = self.gate()
+        self.assertEqual(await self.say_over_her(g, 'Hold on.'), [])
+        self.assertEqual((self.waited, self.asked), ([1], []))
+
+    async def test_wait_with_a_question_is_answered(self):
+        g = self.gate()
+        (frame,) = await self.say_over_her(g, 'Wait, what about Friday?')
+        self.assertEqual(self.asked, ['Wait, what about Friday?'])
+        self.assertTrue(frame.hollie_follow_up)
+
+    async def test_gate_listens_after_hold_on_once_she_stops(self):
+        s = Script()
+        gate, p = setup(s, 'speaking', follow_up_s=0)
+        gate.hold_on()
+        await send(p, [at(BotStoppedSpeakingFrame(), 1.0), *loud(1, 3.0)])
+        self.assertEqual((gate.state, gate.follow_up), ('listening', True))
+
+    async def test_gate_listens_after_hold_on_when_she_already_stopped(self):
+        s = Script()
+        gate, p = setup(s, 'follow_up', follow_up_s=0)
+        gate.hold_on()
+        down, _ = await send(p, [*loud(1, 3.0)])
+        self.assertEqual(heard(down), [3.0])
+        self.assertEqual((gate.state, gate.follow_up), ('listening', True))
 
 
 if __name__ == '__main__':
