@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import AsyncMock
 
 from pipecat.audio.turn.base_turn_analyzer import EndOfTurnState
-from pipecat.frames.frames import (DataFrame, LLMContextFrame, STTMetadataFrame, TranscriptionFrame,
+from pipecat.frames.frames import (DataFrame, LLMContextFrame, STTMetadataFrame, TranscriptionFrame, UserStoppedSpeakingFrame,
                                    VADUserStartedSpeakingFrame, VADUserStoppedSpeakingFrame)
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.processors.aggregators.llm_context import LLMContext
@@ -25,14 +25,18 @@ class Observe(FrameProcessor):
     def __init__(self):
         super().__init__()
         self.contexts, self.checkpoints = [], []
+        self.stops, self.stops_at_checkpoints = 0, []  # turns ended (UserStoppedSpeakingFrame) by each checkpoint
 
     async def process_frame(self, frame, direction):
         await super().process_frame(frame, direction)
         if isinstance(frame, LLMContextFrame):
             self.contexts.append(copy.deepcopy(frame.context.get_messages()))
+        elif isinstance(frame, UserStoppedSpeakingFrame):
+            self.stops += 1
         elif isinstance(frame, Checkpoint):
             # EndFrame can flush abandoned text at shutdown; that is too late to answer a person.
             self.checkpoints.append(copy.deepcopy(self.contexts))
+            self.stops_at_checkpoints.append(self.stops)
         await self.push_frame(frame, direction)
 
 
@@ -54,6 +58,7 @@ class LongTurnTests(unittest.IsolatedAsyncioTestCase):
         observer = Observe()
         metadata = STTMetadataFrame(service_name='HollieWhisperMLX', ttfs_p99_latency=wait)
         await run_test(Pipeline([agg, observer]), frames_to_send=[metadata, *frames])
+        self.stops_at_checkpoints = observer.stops_at_checkpoints
         return observer.checkpoints
 
     async def test_six_second_transcript_is_answered_before_session_ends(self):
@@ -90,5 +95,6 @@ class LongTurnTests(unittest.IsolatedAsyncioTestCase):
         # A turn with no words gets no reply (2026-12-18: Pipecat's "ask them to repeat" fired when someone stopped her
         # with a cough or "okay"); the next turn is answered as usual.
         self.assertEqual(snapshots[0], [])
+        self.assertEqual(self.stops_at_checkpoints[0], 1)  # the empty turn did end, within its budget
         self.assertEqual(len(snapshots[1]), 1)
         self.assertEqual(snapshots[1][0][-1], {'role': 'user', 'content': 'Recovered next turn.'})

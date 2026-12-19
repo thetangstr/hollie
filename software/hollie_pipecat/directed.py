@@ -10,7 +10,7 @@ import time
 from urllib.request import Request
 
 from pipecat.frames.frames import (BotStartedSpeakingFrame, BotStoppedSpeakingFrame, TranscriptionFrame,
-                                   TTSSpeakFrame, VADUserStartedSpeakingFrame, VADUserStoppedSpeakingFrame)
+                                   TTSSpeakFrame, UserStartedSpeakingFrame)
 from pipecat.processors.frame_processor import FrameProcessor
 
 from hollie_assistant.fast_brain import FastBrain
@@ -42,7 +42,7 @@ INTERRUPTED = (
     "asking her to wait, stop or explain, or a new question or request for her, even on a different topic. Say no if "
     "it is a TV, radio or video playing, a phone call, or people talking to each other. "
     "Reply with one word, yes or no.")
-INTERRUPTION_FRESH_S = 15.0  # speech this soon after someone stopped her is judged as their interruption
+INTERRUPTION_FRESH_S = 60.0  # the next speech this soon after someone stopped her is judged as their interruption
 # The wake-word model can miss a second "Hey Hollie": a greeting plus her name, or her name and a pause, at the start
 # of the transcript counts. ("Holly's mum is picking them up" does not.)
 NAMED = re.compile(r"^\W*(?:(?:sorry|excuse me)\W+)?"
@@ -127,7 +127,7 @@ class DirectedGate(FrameProcessor):
         super().__init__(**kwargs)
         # (text, previous exchange) -> said to her? for speech from someone who talked over her and stopped her
         self.classify_interruption, self.clock = classify_interruption, clock
-        self._vad_active, self._interrupted_at = False, None
+        self._interrupted_at = None  # when someone's turn started while she was speaking (it stops her)
         self.follow_up, self.classify, self.last_exchange = follow_up, classify, last_exchange
         self.since_wake = since_wake  # seconds since the last wake word
         self.live = live  # LiveMode: everything is for her, and talking over her interrupts
@@ -163,10 +163,10 @@ class DirectedGate(FrameProcessor):
 
     async def process_frame(self, frame, direction):
         await super().process_frame(frame, direction)
-        if isinstance(frame, (VADUserStartedSpeakingFrame, VADUserStoppedSpeakingFrame)):
-            self._vad_active = isinstance(frame, VADUserStartedSpeakingFrame)
-        if isinstance(frame, BotStoppedSpeakingFrame) and self.speaking and self._vad_active:
-            self._interrupted_at = self.clock()  # someone was talking over her when she stopped
+        if isinstance(frame, UserStartedSpeakingFrame) and self.speaking:
+            # a turn that started over her stopped her. One that starts just as she finishes (answering her closing
+            # question over its last word) begins after her stop: that is an ordinary follow-up (review 2026-12-18)
+            self._interrupted_at = self.clock()
         elif isinstance(frame, BotStartedSpeakingFrame):
             self._interrupted_at = None
         if isinstance(frame, (BotStartedSpeakingFrame, BotStoppedSpeakingFrame)):
@@ -192,6 +192,7 @@ class DirectedGate(FrameProcessor):
         self._said_no = False
         interrupted = (follow_up and self._interrupted_at is not None
                        and self.clock() - self._interrupted_at < INTERRUPTION_FRESH_S)
+        self._interrupted_at = None  # only the next thing they say is the interruption
         if interrupted and not barge_in(frame.text, self.live.said if self.live is not None else (), min_units=1):
             verdict = 'silent'  # "okay", "mm-hm" or her own echo: she has stopped, and that was all they wanted
         elif live:

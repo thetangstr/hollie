@@ -72,8 +72,15 @@ class ShortReplyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.reply('用户在问天气，我应该简短回答。'), NARRATION_FALLBACK['zh'])
 
     async def test_talking_about_users_of_a_product_is_not_narration(self):
-        text = 'Most users turn it off after a week. Want me to check the settings?'
-        self.assertEqual(await self.reply(text), text)
+        for text in ('Most users turn it off after a week. Want me to check the settings?',
+                     'I need to use the camera for that. Want me to look?', 'The user has to press the green button.',
+                     '用户在设置里可以关掉它。'):
+            self.assertEqual(await self.reply(text), text)
+
+    def test_abbreviations_are_not_sentence_ends(self):
+        from hollie_pipecat.guards import sentences
+        self.assertEqual(sentences("It's 12.5 degrees at 3 p.m. today. Dr. Lee called! 好的。你呢？"),
+                         ["It's 12.5 degrees at 3 p.m. today.", ' Dr. Lee called!', ' 好的。', '你呢？'])
 
 
     async def test_a_cut_reply_without_a_question_offers_more(self):
@@ -86,6 +93,23 @@ class ShortReplyTests(unittest.IsolatedAsyncioTestCase):
         said = await self.reply(LONG_EN.replace("What's the new front door", "I've turned off the lights, want more"))
         self.assertNotIn('turned off the lights', said)
 
+    async def test_a_reply_ending_in_a_question_listens_for_the_answer(self):
+        asked = []
+        for text, expect in ((LONG_EN, 1), ('Paris is the capital of France.', 0), ('好的，你想听哪首？', 1)):
+            asked.clear()
+            guard = ClaimGuard(short=lambda: True, on_question=lambda: asked.append(1))
+            frames = [LLMFullResponseStartFrame(), *[LLMTextFrame(t) for t in stream(text)], LLMFullResponseEndFrame()]
+            await run_test(guard, frames_to_send=frames)
+            self.assertEqual(len(asked), expect, text)
+
+    async def test_go_on_listens_too(self):
+        asked = []
+        text = LONG_EN.replace(" What's the new front door — is it the personal assistant side, or something for businesses?", '')
+        guard = ClaimGuard(short=lambda: True, on_question=lambda: asked.append(1))
+        frames = [LLMFullResponseStartFrame(), *[LLMTextFrame(t) for t in stream(text)], LLMFullResponseEndFrame()]
+        await run_test(guard, frames_to_send=frames)
+        self.assertEqual(asked, [1])
+
     async def test_notes_before_a_tool_call_are_not_answered_with_say_that_again(self):
         from pipecat.frames.frames import FunctionCallsStartedFrame
         from pipecat.services.llm_service import FunctionCallFromLLM
@@ -93,7 +117,7 @@ class ShortReplyTests(unittest.IsolatedAsyncioTestCase):
         frames = [LLMFullResponseStartFrame(), LLMTextFrame('The user wants their calendar. I should check it.'),
                   FunctionCallsStartedFrame(function_calls=[call]), LLMFullResponseEndFrame()]
         down, _ = await run_test(ClaimGuard(short=lambda: True), frames_to_send=frames)
-        self.assertEqual([f.text for f in down if isinstance(f, LLMTextFrame)], [])
+        self.assertNotIn(NARRATION_FALLBACK['en'], [f.text for f in down if isinstance(f, LLMTextFrame)])
 
 
 class ToolTurnTests(unittest.TestCase):

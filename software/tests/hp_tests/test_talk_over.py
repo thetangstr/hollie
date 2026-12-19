@@ -177,10 +177,11 @@ class InterruptionJudgedTests(unittest.IsolatedAsyncioTestCase):
         return DirectedGate(lambda: True, follow_up_check, lambda: None, live=live, classify_interruption=interrupted,
                             clock=lambda: self.now[0])
 
-    async def run_after(self, g, text, vad_active=True, later=0.0):
-        from pipecat.frames.frames import TranscriptionFrame, VADUserStartedSpeakingFrame
-        frames = [BotStartedSpeakingFrame()] + ([VADUserStartedSpeakingFrame()] if vad_active else []) + [
-            BotStoppedSpeakingFrame()]
+    async def run_after(self, g, text, interrupted=True, later=0.0, frames=None):
+        """She speaks; someone's turn starts over her (interrupted) or only after she stopped; then `text`."""
+        if frames is None:
+            frames = ([BotStartedSpeakingFrame(), UserStartedSpeakingFrame(), BotStoppedSpeakingFrame()] if interrupted
+                      else [BotStartedSpeakingFrame(), BotStoppedSpeakingFrame(), UserStartedSpeakingFrame()])
         for f in frames:
             await g.process_frame(f, __import__('pipecat.processors.frame_processor', fromlist=['x']).FrameDirection.UPSTREAM)
         self.now[0] = later
@@ -217,11 +218,22 @@ class InterruptionJudgedTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(await self.run_after(self.gate(fails=True), 'No, I meant the kitchen.')), 1)
 
     async def test_without_speech_over_her_the_follow_up_check_still_judges(self):
-        await self.run_after(self.gate(), 'And tomorrow?', vad_active=False)
+        await self.run_after(self.gate(), 'And tomorrow?', interrupted=False)
         self.assertEqual((self.asked, self.followed), ([], ['And tomorrow?']))
 
+    async def test_answering_her_closing_question_as_she_finishes_is_not_an_interruption(self):
+        """Review 2026-12-18: "Kitchen." said over the end of "Kitchen or living room?" was dropped as her echo."""
+        await self.run_after(self.gate(), 'Kitchen.', interrupted=False)
+        self.assertEqual(self.followed, ['Kitchen.'])
+
+    async def test_an_interruption_covers_only_the_next_thing_said(self):
+        g = self.gate()
+        await self.run_after(g, 'Actually, what about Friday?')
+        await self.run_after(g, 'And Saturday?', frames=[])
+        self.assertEqual((self.asked, self.followed), (['Actually, what about Friday?'], ['And Saturday?']))
+
     async def test_an_interruption_is_only_fresh_for_a_while(self):
-        await self.run_after(self.gate(), 'And tomorrow?', later=30.0)
+        await self.run_after(self.gate(), 'And tomorrow?', later=90.0)
         self.assertEqual((self.asked, self.followed), ([], ['And tomorrow?']))
 
 
