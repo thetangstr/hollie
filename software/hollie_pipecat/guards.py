@@ -5,7 +5,8 @@ import json
 import re
 import time
 
-from pipecat.frames.frames import (BotStartedSpeakingFrame, BotStoppedSpeakingFrame, InterruptionFrame, LLMContextFrame,
+from pipecat.frames.frames import (BotStartedSpeakingFrame, BotStoppedSpeakingFrame, FunctionCallsStartedFrame,
+                                   InterruptionFrame, LLMContextFrame,
                                    LLMFullResponseEndFrame, LLMFullResponseStartFrame, LLMTextFrame,
                                    TranscriptionFrame, TTSSpeakFrame, UserStartedSpeakingFrame, UserStoppedSpeakingFrame)
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
@@ -351,16 +352,21 @@ ZH_LEAD_IN = r'(?:不对|不是|等一下|等等|还有|然后|另外|那个|就
 
 # The model's notes to itself, which it sometimes writes as the reply ("The user is sharing... I should respond
 # warmly"; heard 2026-12-18). Hollie says "you", never "the user".
-NARRATION = re.compile(r"\b(?:the user(?:'s)? (?:is|was|wants|wanted|asked|asks|says|said|seems|has|just|might)"
-                       r"|i (?:should|need to|will) (?:respond|reply|answer|acknowledge)|my (?:response|reply) should)\b"
-                       r"|用户(?:在|想|问|说|是|刚)|我(?:应该|需要)(?:回答|回复|简短)", re.I)
+NARRATION = re.compile(r"\b(?:the user(?:'s)? (?:is|was|wants|wanted|asked|asks|says|said|seems)"
+                       r"|i (?:should|need to) (?:respond|reply|answer|acknowledge|check|look up|call|use)|i will (?:respond|reply)"
+                       r"|my (?:response|reply) should|they(?:'re| are) asking (?:if|whether) (?:i|my))\b"
+                       r"|用户(?:在问|在说|在分享|想要|想知道|问|说|刚才|是在)|我(?:应该|需要)(?:回答|回复|简短)", re.I)
 NARRATION_FALLBACK = {'en': 'Sorry, I lost my train of thought. Could you say that again?',
                       'zh': '不好意思，我走神了，你能再说一遍吗？'}
 # About twelve seconds of speech: English is read at ~15 characters a second, Mandarin at ~4.5.
 SHORT_CHARS, ZH_WEIGHT = 180, 3.6
-DETAIL = re.compile(r"\b(?:how (?:do|can|should|would) (?:i|we|you)|how to|explain|walk me through|steps?|in detail|"
-                    r"details?|tell me more|more about|go on|keep going|all|every|everything|list|full)\b"
-                    r"|怎么(?:做|弄|办|用|操作|设置|才能)|如何|步骤|详细|具体|全部|所有|都告诉|多说|继续说", re.I)
+DETAIL = re.compile(r"\b(?:how (?:do|can|should|would) (?:i|we|you)|how to|how (?:does|do) (?:\w+ ){0,3}work|explain|"
+                    r"walk me through|steps?|in detail|details?|tell me more|more about|go on|keep going|all|every|"
+                    r"everything|list|full|stor(?:y|ies)|recipes?|teach me)\b"
+                    r"|怎么(?:做|弄|办|用|操作|设置|训练|才能)|如何|步骤|详细|具体|全部|所有|都告诉|多说|继续说|教我|介绍|讲个|讲一个|"
+                    r"讲一下|故事|菜谱|做法", re.I)
+SENTENCE_BREAK = re.compile(r'[.!?]+["”’\')]*(?=\s)|[。！？]+["”’\')）]*')
+GO_ON = {'en': ' Want me to go on?', 'zh': '要我接着说吗？'}  # a reply cut short without a closing question
 
 
 def wants_detail(question):
@@ -375,6 +381,16 @@ def last_question(context):
             c = m.get('content')
             return c if isinstance(c, str) else ' '.join(p.get('text', '') for p in c or [] if isinstance(p, dict))
     return ''
+
+
+def short_reply(context):
+    """Shorten this reply? Not when the person asked for detail, nor when it words a tool's result (the calendar,
+    the weather, the house): those may be lists the person needs whole."""
+    messages = context.get_messages()
+    users = [i for i, m in enumerate(messages) if m.get('role') == 'user']
+    if users and any(m.get('role') == 'tool' for m in messages[users[-1]:]):
+        return False
+    return not wants_detail(last_question(context))
 
 
 def _speech_len(text):
@@ -393,11 +409,13 @@ class ClaimGuard(FrameProcessor):
         self.memory = memory  # she records every conversation: saying she remembers is true, not a promise to block
         self.short = short  # () -> bool, asked as each reply starts; None: never shortened
         self.buffer, self.blocked = '', False
+        self.tool_called = False  # cleared at a response's end: the signal is a system frame and can overtake its start
         self._reset()
 
     def _reset(self):
         self.limit = None
         self.spoken, self.said_any, self.capped, self.narrated, self.question = 0.0, False, False, '', None
+        self.zh = False
 
     async def process_frame(self, frame, direction):
         await super().process_frame(frame, direction)
@@ -410,15 +428,21 @@ class ClaimGuard(FrameProcessor):
                 self.buffer += frame.text
                 await self._flush(final=False)
             return
+        elif isinstance(frame, FunctionCallsStartedFrame):
+            self.tool_called = True  # this response is a tool call; any words before it were not the answer
         elif isinstance(frame, LLMFullResponseEndFrame):
             await self._flush(final=True)
             await self._finish()
+            self.tool_called = False
         await self.push_frame(frame, direction)
 
     async def _flush(self, final):
-        cut = len(self.buffer) if final else max(self.buffer.rfind(c) for c in SENTENCE_END) + 1
+        # a sentence ends at 。！？ or at .!? before a space: "12.5" and "3 p.m. today" are not cut
+        ends = [m.end() for m in SENTENCE_BREAK.finditer(self.buffer)]
+        cut = len(self.buffer) if final else (ends[-1] if ends else 0)
         done, self.buffer = self.buffer[:cut], self.buffer[cut:]
-        for sentence in re.split(r'(?<=[.!?。！？])', done):
+        cuts = [0] + [m.end() for m in SENTENCE_BREAK.finditer(done)] + [len(done)]
+        for sentence in (done[a:b] for a, b in zip(cuts, cuts[1:])):
             if sentence.strip() and not self.blocked:
                 await self._sentence(sentence)
 
@@ -426,8 +450,10 @@ class ClaimGuard(FrameProcessor):
         if self.blocked:
             return
         if self.question is not None:  # cut short: still hand the conversation back
-            await self.push_frame(LLMTextFrame(self.question))
-        elif self.narrated and not self.said_any:
+            await self._emit(self.question)
+        elif self.capped:
+            await self.push_frame(LLMTextFrame(GO_ON['zh' if self.zh else 'en']))
+        elif self.narrated and not self.said_any and not self.tool_called:
             lang = 'zh' if re.search(r'[\u4e00-\u9fff]', self.narrated) else 'en'
             await self.push_frame(LLMTextFrame(NARRATION_FALLBACK[lang]))
 
@@ -444,7 +470,12 @@ class ClaimGuard(FrameProcessor):
                 self.question = (' ' if not re.search(r'[\u4e00-\u9fff]', done) else '') + done.strip()
             return
         self.spoken += size
+        if not self.said_any:
+            self.zh = bool(re.search(r'[\u4e00-\u9fff]', done))
         self.said_any = True
+        await self._emit(done)
+
+    async def _emit(self, done):
         if CLAIM.search(done) or (re.search(r'[\u4e00-\u9fff]', done)
                                   and any(zh_claim(x) for x in re.split(r'(?<=[。！？!?])', done) if x.strip())):
             self.blocked = True

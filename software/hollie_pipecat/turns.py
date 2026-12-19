@@ -45,7 +45,9 @@ class StopWordStartStrategy(BaseUserTurnStartStrategy):
         if isinstance(frame, BotStartedSpeakingFrame):
             self._bot_speaking = True
         elif isinstance(frame, BotStoppedSpeakingFrame):
-            self._bot_speaking, self._over = False, None
+            over, self._bot_speaking, self._over = self._over, False, None
+            if over is not None:  # they started over her last words and are still talking: their turn
+                await self.report_user_turn_started()
         elif isinstance(frame, VADUserStartedSpeakingFrame) and not self._bot_speaking:
             await self.report_user_turn_started()
         elif isinstance(frame, VADUserStartedSpeakingFrame):
@@ -190,6 +192,8 @@ def turn_strategies(settings):
 def user_aggregator_params(settings):
     """Keep a turn open while local Whisper finishes; finalized text still releases immediately."""
     from pipecat.processors.aggregators.llm_response_universal import LLMUserAggregatorParams
+    # empty_user_turn=None: a turn with no words never makes her ask "could you repeat that?" (Pipecat's default for
+    # a turn that interrupted her): someone who stopped her with a cough or "okay" wanted her to stop.
     return LLMUserAggregatorParams(vad_analyzer=turn_aggregator_vad(settings),
-                                   user_turn_strategies=turn_strategies(settings),
+                                   user_turn_strategies=turn_strategies(settings), empty_user_turn=None,
                                    user_turn_stop_timeout=settings.stt_wait_s + 1.0)

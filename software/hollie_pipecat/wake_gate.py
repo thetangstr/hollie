@@ -45,6 +45,7 @@ class WakeGate(FrameProcessor):
         self._relisten = False
         self._relisten_follow_up = False
         self.state, self.follow_up, self.user_speaking = 'idle', False, False
+        self.vad_active = False  # the speech detector hears someone (it also runs while she speaks)
         self.window_ends = 0.0
         self.pre_roll = deque()  # (duration_s, frame) heard while idle, so speech right after the wake isn't lost
         # what got through, for the after-wake trace (2026-12-11: heard the wake word, then nothing)
@@ -57,9 +58,10 @@ class WakeGate(FrameProcessor):
             return
         if isinstance(frame, VADUserStartedSpeakingFrame):
             self.trace['vad_start'] += 1
-            self._detected = True
+            self._detected = self.vad_active = True
         elif isinstance(frame, VADUserStoppedSpeakingFrame):
             self.trace['vad_stop'] += 1
+            self.vad_active = False
         if isinstance(frame, BotStartedSpeakingFrame):
             self.state, self.hold_until = 'speaking', 0.0
         elif isinstance(frame, FunctionCallInProgressFrame):
@@ -76,8 +78,10 @@ class WakeGate(FrameProcessor):
                 self.listen_ends = self.clock() + self.listen_s
             elif self.state == 'speaking':  # not after a wake word spoken over her: that turn stays woken
                 self._open_window()
-                if self.user_speaking:  # someone talked over her and stopped her: hear them out, then sleep
-                    self.state, self.window_ends = 'follow_up', self.clock()
+                if (self.user_speaking or self.vad_active) and self.state == 'idle':
+                    # someone was talking over her as she stopped (follow-up listening off): hear them out, then
+                    # sleep. Their turn may start just after this (UserStartedSpeakingFrame), hence the second.
+                    self.state, self.window_ends = 'follow_up', self.clock() + 1.0
                 elif self.on_reply_done is not None:
                     self.on_reply_done()
         elif isinstance(frame, UserStartedSpeakingFrame):

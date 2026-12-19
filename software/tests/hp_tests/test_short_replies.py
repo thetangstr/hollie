@@ -6,7 +6,7 @@ import unittest
 from pipecat.frames.frames import LLMFullResponseEndFrame, LLMFullResponseStartFrame, LLMTextFrame
 from pipecat.tests.utils import run_test
 
-from hollie_pipecat.guards import NARRATION_FALLBACK, ClaimGuard, wants_detail
+from hollie_pipecat.guards import GO_ON, NARRATION_FALLBACK, ClaimGuard, short_reply, wants_detail
 
 # Replies Hollie gave in December 2026, from her memory of the conversations (no names or places).
 LONG_EN = ("That's a sensible read — the orchestration layer's getting commoditised by the big platforms, but the "
@@ -76,11 +76,49 @@ class ShortReplyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.reply(text), text)
 
 
+    async def test_a_cut_reply_without_a_question_offers_more(self):
+        text = LONG_EN.replace(" What's the new front door — is it the personal assistant side, or something for businesses?", '')
+        said = await self.reply(text)
+        self.assertTrue(said.endswith(GO_ON['en']), said)
+        self.assertNotIn('boring plumbing', said)
+
+    async def test_the_kept_question_is_checked_like_any_sentence(self):
+        said = await self.reply(LONG_EN.replace("What's the new front door", "I've turned off the lights, want more"))
+        self.assertNotIn('turned off the lights', said)
+
+    async def test_notes_before_a_tool_call_are_not_answered_with_say_that_again(self):
+        from pipecat.frames.frames import FunctionCallsStartedFrame
+        from pipecat.services.llm_service import FunctionCallFromLLM
+        call = FunctionCallFromLLM(function_name='get_calendar', tool_call_id='c1', arguments={}, context=None)
+        frames = [LLMFullResponseStartFrame(), LLMTextFrame('The user wants their calendar. I should check it.'),
+                  FunctionCallsStartedFrame(function_calls=[call]), LLMFullResponseEndFrame()]
+        down, _ = await run_test(ClaimGuard(short=lambda: True), frames_to_send=frames)
+        self.assertEqual([f.text for f in down if isinstance(f, LLMTextFrame)], [])
+
+
+class ToolTurnTests(unittest.TestCase):
+    def context(self, *messages):
+        from pipecat.processors.aggregators.llm_context import LLMContext
+        return LLMContext(messages=[{'role': 'system', 'content': 's'}, *messages])
+
+    def test_an_answer_from_a_tool_result_is_never_cut(self):
+        ctx = self.context({'role': 'user', 'content': "What's on my calendar this week?"},
+                           {'role': 'assistant', 'tool_calls': [{'id': 'c1', 'type': 'function',
+                                                                 'function': {'name': 'get_calendar', 'arguments': '{}'}}]},
+                           {'role': 'tool', 'tool_call_id': 'c1', 'content': 'Mon dentist 9am; Tue ...'})
+        self.assertFalse(short_reply(ctx))
+
+    def test_chat_is_cut(self):
+        self.assertTrue(short_reply(self.context({'role': 'user', 'content': 'What do you think about that?'})))
+        self.assertFalse(short_reply(self.context({'role': 'user', 'content': 'Tell me a story about a dragon.'})))
+
+
 class WantsDetailTests(unittest.TestCase):
     def test_asks_for_detail(self):
         for q in ('How do I record a demo?', 'Explain how the vacuum maps rooms.', 'Tell me more about that.',
                   'Walk me through the steps.', 'What are all my meetings this week?', 'Can you go into detail?',
-                  '详细说说', '怎么做红烧肉？', '具体步骤是什么', '把所有的安排都告诉我'):
+                  '详细说说', '怎么做红烧肉？', '具体步骤是什么', '把所有的安排都告诉我', 'Tell me a story.', 'Give me a recipe for pancakes.',
+                  'How does the vacuum work?', '讲个故事', '教我怎么训练手臂', '介绍一下这个电影'):
             self.assertTrue(wants_detail(q), q)
 
     def test_ordinary_questions(self):

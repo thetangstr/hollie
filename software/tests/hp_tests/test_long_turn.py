@@ -87,7 +87,8 @@ class LongTurnTests(unittest.IsolatedAsyncioTestCase):
             SleepFrame(sleep=1.3), Checkpoint(),
             VADUserStartedSpeakingFrame(), VADUserStoppedSpeakingFrame(stop_secs=.25),
             transcript('Recovered next turn.'), SleepFrame(sleep=.15), Checkpoint()], wait=.1)
-        self.assertEqual(len(snapshots[0]), 1)
-        self.assertEqual(snapshots[0][0][-1]['role'], 'developer')  # SDK requests a repeat after empty interrupted turn
-        self.assertEqual(len(snapshots[1]), 2)
-        self.assertEqual(snapshots[1][1][-1], {'role': 'user', 'content': 'Recovered next turn.'})
+        # A turn with no words gets no reply (2026-12-18: Pipecat's "ask them to repeat" fired when someone stopped her
+        # with a cough or "okay"); the next turn is answered as usual.
+        self.assertEqual(snapshots[0], [])
+        self.assertEqual(len(snapshots[1]), 1)
+        self.assertEqual(snapshots[1][0][-1], {'role': 'user', 'content': 'Recovered next turn.'})

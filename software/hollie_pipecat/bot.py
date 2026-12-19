@@ -472,10 +472,10 @@ async def run(settings, rig=None):  # pragma: no cover - the live service; parts
 
     from .brain import SYSTEM, tool_schemas
     from .dashboard import DashboardServer, DashboardState
-    from .directed import DirectedGate, studio_classifier
+    from .directed import INTERRUPTED, DirectedGate, studio_classifier
     from .echo import EchoCanceller, Reference, SpeakerTap
     from .facts import FactStore, fact_turn, notes_text
-    from .guards import ClaimGuard, FastPaths, HistoryWindow, last_question, wants_detail
+    from .guards import ClaimGuard, FastPaths, HistoryWindow, short_reply
     from .slow import BRIDGE, LOOK_BRIDGE, CloudBrain, StudioWatch, ask_cloud, register_slow_tools
     from .stt import make_stt
     from .tools import CHECK_BRIDGE, register_fast_tools, run_home, vacuum_request, zh_home_request
@@ -626,6 +626,8 @@ async def run(settings, rig=None):  # pragma: no cover - the live service; parts
     directed = DirectedGate(follow_up, studio_classifier(b.fast_brain_url, b.fast_brain_token, summary=history.summary,
                                                           timeout_s=2.0),
                             lambda: (history.recent() or [None])[-1], live=live,
+                            classify_interruption=studio_classifier(b.fast_brain_url, b.fast_brain_token,
+                                                                    timeout_s=2.0, prompt=INTERRUPTED),
                             since_wake=lambda: gate.clock() - gate.last_wake)
     # tools go by whether the turn they answer was woken, not by the gate's flag when they happen to run
     turn_follow_up = lambda: directed.turn_follow_up  # noqa: E731
@@ -800,7 +802,7 @@ async def run(settings, rig=None):  # pragma: no cover - the live service; parts
                         now=datetime.now, bridges=(*BRIDGE.values(), *LOOK_BRIDGE.values(), *CHECK_BRIDGE.values())),
         watch=watch, llm=llm,
         claim=ClaimGuard(on_event=lambda kind, msg: dash.emit('error', f'claim blocked: {msg}'), memory=True,
-                         short=lambda: not wants_detail(last_question(context))),
+                         short=lambda: short_reply(context)),
         tts=BilingualTTS(str(b.home/'models/kokoro-v1.0.int8.onnx'), str(b.home/'models/voices-v1.0.bin'),
                          voice_en=settings.voice_en, voice_zh=settings.voice_zh, speed=b.voice_speed,
                          on_speak=lambda text: (live.said.append(text), live.touch(), turn_recorder.said(text),

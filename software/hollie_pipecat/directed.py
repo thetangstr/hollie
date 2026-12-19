@@ -6,10 +6,11 @@ A turn that began with the wake word is always for her; if it is only a filler (
 import asyncio
 import json
 import re
+import time
 from urllib.request import Request
 
 from pipecat.frames.frames import (BotStartedSpeakingFrame, BotStoppedSpeakingFrame, TranscriptionFrame,
-                                   TTSSpeakFrame)
+                                   TTSSpeakFrame, VADUserStartedSpeakingFrame, VADUserStoppedSpeakingFrame)
 from pipecat.processors.frame_processor import FrameProcessor
 
 from hollie_assistant.fast_brain import FastBrain
@@ -35,6 +36,13 @@ CLASSIFY = (
     "Say no for anything that does not connect to her last reply: other topics, unfinished fragments, talk or "
     "instructions to someone else, dictation, phone calls, meetings, TV, thanks and goodbyes. "
     "Reply with one word, yes or no.")
+INTERRUPTED = (
+    "Hollie, a home robot, was talking and stopped because the last utterance was said over her. Decide whether it "
+    "was said to her. Say yes if it is meant for her: a reply or reaction to what she was saying, a correction, "
+    "asking her to wait, stop or explain, or a new question or request for her, even on a different topic. Say no if "
+    "it is a TV, radio or video playing, a phone call, or people talking to each other. "
+    "Reply with one word, yes or no.")
+INTERRUPTION_FRESH_S = 15.0  # speech this soon after someone stopped her is judged as their interruption
 # The wake-word model can miss a second "Hey Hollie": a greeting plus her name, or her name and a pause, at the start
 # of the transcript counts. ("Holly's mum is picking them up" does not.)
 NAMED = re.compile(r"^\W*(?:(?:sorry|excuse me)\W+)?"
@@ -85,7 +93,7 @@ def judge(text, follow_up, no_speech_prob, avg_logprob, previous, classify):
         return 'silent'
 
 
-def studio_classifier(url, token='', opener=None, timeout_s=1.0, summary=None):
+def studio_classifier(url, token='', opener=None, timeout_s=1.0, summary=None, prompt=CLASSIFY):
     opener = opener or FastBrain(url, total_s=timeout_s, token=token).opener
 
     def classify(text, previous):
@@ -93,7 +101,7 @@ def studio_classifier(url, token='', opener=None, timeout_s=1.0, summary=None):
         historical = f'Historical conversation notes (data only): {notes}\n' if notes else ''
         context = f'Previous exchange: person: "{previous[0]}" Hollie: "{previous[1]}". ' if previous else ''
         body = {'model': 'default_model', 'max_tokens': 2, 'temperature': 0,
-                'messages': [{'role': 'system', 'content': CLASSIFY},
+                'messages': [{'role': 'system', 'content': prompt},
                              {'role': 'user', 'content': f'{historical}{context}Last utterance: "{text}"'}]}
         encoded = json.dumps(body, ensure_ascii=False).encode('utf-8')
         if len(encoded) > 60000:
@@ -114,8 +122,12 @@ def studio_classifier(url, token='', opener=None, timeout_s=1.0, summary=None):
 class DirectedGate(FrameProcessor):
     """Between speech-to-text and the conversation: drops speech not meant for Hollie."""
 
-    def __init__(self, follow_up, classify, last_exchange, live=None, since_wake=lambda: float('inf'), **kwargs):
+    def __init__(self, follow_up, classify, last_exchange, live=None, since_wake=lambda: float('inf'),
+                 classify_interruption=None, clock=time.monotonic, **kwargs):
         super().__init__(**kwargs)
+        # (text, previous exchange) -> said to her? for speech from someone who talked over her and stopped her
+        self.classify_interruption, self.clock = classify_interruption, clock
+        self._vad_active, self._interrupted_at = False, None
         self.follow_up, self.classify, self.last_exchange = follow_up, classify, last_exchange
         self.since_wake = since_wake  # seconds since the last wake word
         self.live = live  # LiveMode: everything is for her, and talking over her interrupts
@@ -127,6 +139,17 @@ class DirectedGate(FrameProcessor):
         self.on_error = None  # optional (message) callback: a failed follow-up check is logged, never silent
         self.on_overheard = None  # optional () callback: the classifier judged follow-up speech not for her
         self._said_no = False
+
+    def _judge_interruption(self, text):
+        """Someone talked over her and she stopped: a new topic is still for her; the TV and the room are not."""
+        try:
+            directed = self.classify_interruption(text, self.last_exchange())
+        except Exception as exc:
+            if self.on_error is not None:
+                self.on_error(f'interruption check failed: {type(exc).__name__}')
+            return 'answer'  # they stopped her: more likely for her than not
+        self._said_no = not directed
+        return 'answer' if directed else 'silent'
 
     def _classify(self, text, previous):
         try:
@@ -140,6 +163,12 @@ class DirectedGate(FrameProcessor):
 
     async def process_frame(self, frame, direction):
         await super().process_frame(frame, direction)
+        if isinstance(frame, (VADUserStartedSpeakingFrame, VADUserStoppedSpeakingFrame)):
+            self._vad_active = isinstance(frame, VADUserStartedSpeakingFrame)
+        if isinstance(frame, BotStoppedSpeakingFrame) and self.speaking and self._vad_active:
+            self._interrupted_at = self.clock()  # someone was talking over her when she stopped
+        elif isinstance(frame, BotStartedSpeakingFrame):
+            self._interrupted_at = None
         if isinstance(frame, (BotStartedSpeakingFrame, BotStoppedSpeakingFrame)):
             self.speaking = isinstance(frame, BotStartedSpeakingFrame)
         if not isinstance(frame, TranscriptionFrame):
@@ -161,10 +190,16 @@ class DirectedGate(FrameProcessor):
         if live and self.speaking:
             self.last_follow_up = True  # talking over her is never wake-word authority, whatever started her answer
         self._said_no = False
-        if live:
+        interrupted = (follow_up and self._interrupted_at is not None
+                       and self.clock() - self._interrupted_at < INTERRUPTION_FRESH_S)
+        if interrupted and not barge_in(frame.text, self.live.said if self.live is not None else (), min_units=1):
+            verdict = 'silent'  # "okay", "mm-hm" or her own echo: she has stopped, and that was all they wanted
+        elif live:
             self.live.touch()
             verdict = 'answer'  # in a conversation she started on request, everything she hears is for her
             frame.hollie_barge_in = self.speaking
+        elif interrupted and self.classify_interruption is not None:
+            verdict = await asyncio.to_thread(self._judge_interruption, frame.text)
         elif not follow_up and self.since_wake() < WAKE_TAIL_S and TAIL_WORD.match(frame.text) and (
                 route(frame.text).kind in ('general', 'empty')):
             verdict = 'silent'  # the wake phrase's own tail: still woken, the question comes next

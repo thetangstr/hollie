@@ -117,5 +117,113 @@ class GateHearsThemOutTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(gate.state, 'idle')
 
 
+
+class EndOfHerReplyTests(unittest.IsolatedAsyncioTestCase):
+    """Review 2026-12-18: speech that starts in her last half second must be heard out too."""
+
+    async def test_speech_over_her_last_words_starts_a_turn_when_she_stops(self):
+        from pipecat.frames.frames import VADUserStartedSpeakingFrame
+        from hollie_pipecat.turns import StopWordStartStrategy
+        s, started = StopWordStartStrategy(), []
+
+        @s.event_handler('on_user_turn_started')
+        async def on_started(strategy, params):
+            started.append(params)
+        for f in [BotStartedSpeakingFrame(), VADUserStartedSpeakingFrame(),
+                  *[InputAudioRawFrame(audio=silence(.02), sample_rate=16000, num_channels=1) for _ in range(5)],
+                  BotStoppedSpeakingFrame()]:
+            await s.process_frame(f)
+        self.assertEqual(len(started), 1)
+
+    async def test_gate_hears_out_speech_detected_before_the_turn_started(self):
+        from pipecat.frames.frames import VADUserStartedSpeakingFrame
+        s = Script()
+        gate, p = setup(s, 'speaking', follow_up_s=0)
+        down, _ = await send(p, [at(VADUserStartedSpeakingFrame(), 1.0), at(BotStoppedSpeakingFrame(), 1.1),
+                                 at(UserStartedSpeakingFrame(), 1.15), *loud(1, 1.5), at(UserStoppedSpeakingFrame(), 2.0),
+                                 *loud(1, 3.0)])
+        self.assertEqual(heard(down), [1.5])
+
+    async def test_follow_up_window_is_not_shortened(self):
+        s = Script()
+        gate, p = setup(s, 'speaking', follow_up_s=15)
+        await send(p, [at(UserStartedSpeakingFrame(), 1.0), at(BotStoppedSpeakingFrame(), 1.1),
+                       at(UserStoppedSpeakingFrame(), 2.0), *loud(1, 5.0)])
+        self.assertEqual(gate.state, 'follow_up')
+        self.assertGreater(gate.window_ends, 15)
+
+
+class InterruptionJudgedTests(unittest.IsolatedAsyncioTestCase):
+    """What someone says after cutting her off: their own reply, a new request, or the TV (review 2026-12-18)."""
+
+    def gate(self, live_on=False, verdict=True, fails=False):
+        from hollie_pipecat.directed import DirectedGate
+        from hollie_pipecat.live import LiveMode
+        self.asked, self.followed, self.now = [], [], [0.0]
+
+        def interrupted(text, previous):
+            self.asked.append(text)
+            if fails:
+                raise OSError('studio down')
+            return verdict
+
+        def follow_up_check(text, previous):
+            self.followed.append(text)  # the ordinary follow-up check (says no to other topics)
+            return False
+        live = LiveMode()
+        if live_on:
+            live.start()
+        live.said.append('Turning the product into the back office is a nice fit for that.')
+        return DirectedGate(lambda: True, follow_up_check, lambda: None, live=live, classify_interruption=interrupted,
+                            clock=lambda: self.now[0])
+
+    async def run_after(self, g, text, vad_active=True, later=0.0):
+        from pipecat.frames.frames import TranscriptionFrame, VADUserStartedSpeakingFrame
+        frames = [BotStartedSpeakingFrame()] + ([VADUserStartedSpeakingFrame()] if vad_active else []) + [
+            BotStoppedSpeakingFrame()]
+        for f in frames:
+            await g.process_frame(f, __import__('pipecat.processors.frame_processor', fromlist=['x']).FrameDirection.UPSTREAM)
+        self.now[0] = later
+        passed = []
+
+        async def push(frame, direction=None):
+            passed.append(frame)
+        g.push_frame = push
+        from pipecat.frames.frames import TranscriptionFrame as T
+        await g.process_frame(T(text, '', ''), __import__('pipecat.processors.frame_processor', fromlist=['x']).FrameDirection.DOWNSTREAM)
+        return [f for f in passed if isinstance(f, T)]
+
+    async def test_a_new_request_after_cutting_her_off_is_answered(self):
+        g = self.gate()
+        (frame,) = await self.run_after(g, "Actually, what's the weather tomorrow?")
+        self.assertEqual((self.asked, self.followed), (["Actually, what's the weather tomorrow?"], []))
+        self.assertTrue(frame.hollie_follow_up)  # never wake-word authority
+
+    async def test_the_tv_over_her_is_not_answered(self):
+        self.assertEqual(await self.run_after(self.gate(verdict=False), 'And now, the weather for the weekend.'), [])
+
+    async def test_fillers_and_her_echo_just_leave_her_stopped(self):
+        for text in ('Okay, okay.', 'Mm-hm.', 'the back office is a nice fit'):
+            g = self.gate()
+            self.assertEqual(await self.run_after(g, text), [], text)
+            self.assertEqual(self.asked, [], text)
+
+    async def test_live_mode_answers_without_asking_but_still_drops_fillers(self):
+        self.assertEqual(len(await self.run_after(self.gate(live_on=True), 'Wait, what about a double rainbow?')), 1)
+        self.assertEqual(self.asked, [])
+        self.assertEqual(await self.run_after(self.gate(live_on=True), 'Mm-hm.'), [])
+
+    async def test_a_failed_check_answers_the_person_who_stopped_her(self):
+        self.assertEqual(len(await self.run_after(self.gate(fails=True), 'No, I meant the kitchen.')), 1)
+
+    async def test_without_speech_over_her_the_follow_up_check_still_judges(self):
+        await self.run_after(self.gate(), 'And tomorrow?', vad_active=False)
+        self.assertEqual((self.asked, self.followed), ([], ['And tomorrow?']))
+
+    async def test_an_interruption_is_only_fresh_for_a_while(self):
+        await self.run_after(self.gate(), 'And tomorrow?', later=30.0)
+        self.assertEqual((self.asked, self.followed), ([], ['And tomorrow?']))
+
+
 if __name__ == '__main__':
     unittest.main()
