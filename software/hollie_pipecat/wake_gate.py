@@ -44,7 +44,9 @@ class WakeGate(FrameProcessor):
         self.listen_requested = self.stop_requested = False
         self._relisten = False
         self._relisten_follow_up = False
+        self._relisten_reply = False  # the question ended a reply (not a clarifying "Yes?")
         self.state, self.follow_up, self.user_speaking = 'idle', False, False
+        self.vad_active = False  # the speech detector hears someone (it also runs while she speaks)
         self.window_ends = 0.0
         self.pre_roll = deque()  # (duration_s, frame) heard while idle, so speech right after the wake isn't lost
         # what got through, for the after-wake trace (2026-12-11: heard the wake word, then nothing)
@@ -57,9 +59,10 @@ class WakeGate(FrameProcessor):
             return
         if isinstance(frame, VADUserStartedSpeakingFrame):
             self.trace['vad_start'] += 1
-            self._detected = True
+            self._detected = self.vad_active = True
         elif isinstance(frame, VADUserStoppedSpeakingFrame):
             self.trace['vad_stop'] += 1
+            self.vad_active = False
         if isinstance(frame, BotStartedSpeakingFrame):
             self.state, self.hold_until = 'speaking', 0.0
         elif isinstance(frame, FunctionCallInProgressFrame):
@@ -73,10 +76,16 @@ class WakeGate(FrameProcessor):
             if self._relisten:
                 self._relisten = False
                 self.state, self.follow_up = 'listening', self._relisten_follow_up
+                if self._relisten_reply and self.on_reply_done is not None:
+                    self.on_reply_done()  # a reply that asked something is still a reply (the brain-health notice)
                 self.listen_ends = self.clock() + self.listen_s
             elif self.state == 'speaking':  # not after a wake word spoken over her: that turn stays woken
                 self._open_window()
-                if self.on_reply_done is not None:
+                if (self.user_speaking or self.vad_active) and self.state == 'idle':
+                    # someone was talking over her as she stopped (follow-up listening off): hear them out, then
+                    # sleep. Their turn may start just after this (UserStartedSpeakingFrame), hence the second.
+                    self.state, self.window_ends = 'follow_up', self.clock() + 1.0
+                elif self.on_reply_done is not None:
                     self.on_reply_done()
         elif isinstance(frame, UserStartedSpeakingFrame):
             self.user_speaking, self.turn_started = True, self.clock()
@@ -106,11 +115,20 @@ class WakeGate(FrameProcessor):
             self.window_ends = float('-inf')
             self._expire()
 
-    def expect_reply(self, follow_up=False):
+    def expect_reply(self, follow_up=False, reply=False):
         """Listen after clarification, preserving whether the original speech had wake authority."""
         self._relisten = True
         self._relisten_follow_up = follow_up
+        self._relisten_reply = reply
         self.answered()  # she asked "Yes?"
+
+    def hold_on(self):
+        """"Wait" / "hold on" over her: once she stops, listen for what comes next (never wake-word authority)."""
+        if self.state == 'speaking':
+            self.expect_reply(follow_up=True)
+        else:
+            self.state, self.follow_up, self._accepted = 'listening', True, True
+            self.listen_ends = self.clock() + self.listen_s
 
     def hold(self):
         """A question was accepted: until Hollie speaks (or hold_s passes), pass silence instead of the room."""

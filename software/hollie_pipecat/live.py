@@ -33,11 +33,12 @@ def lang(text):
     return 'zh' if re.search(r'[一-鿿]', text or '') else 'en'
 
 
-def barge_in(text, said):
+def barge_in(text, said, min_units=2):
     """Speech over her that should interrupt: at least two words (or two Chinese characters) that aren't just a
-    filler, and not mostly her own words coming back through the echo canceller."""
+    filler, and not mostly her own words coming back through the echo canceller. After she has stopped, one word
+    ("why?") is enough: min_units=1."""
     words = _units(text)
-    if sum(len(w) if _cjk(w) else 1 for w in words) < 2 or all(w in _FILLER for w in words):
+    if not words or sum(len(w) if _cjk(w) else 1 for w in words) < min_units or all(w in _FILLER for w in words):
         return False
     hers = {u for line in said for u in _units(line, pairs=True)}
     mine = _units(text, pairs=True)

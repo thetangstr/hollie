@@ -475,10 +475,10 @@ async def run(settings, rig=None):  # pragma: no cover - the live service; parts
 
     from .brain import SYSTEM, tool_schemas
     from .dashboard import DashboardServer, DashboardState
-    from .directed import DirectedGate, studio_classifier
+    from .directed import INTERRUPTED, DirectedGate, studio_classifier
     from .echo import EchoCanceller, Reference, SpeakerTap
     from .facts import FactStore, fact_turn, notes_text
-    from .guards import ClaimGuard, FastPaths, HistoryWindow
+    from .guards import ClaimGuard, FastPaths, HistoryWindow, short_reply
     from .slow import BRIDGE, LOOK_BRIDGE, CloudBrain, StudioWatch, ask_cloud, register_slow_tools
     from .stt import make_stt
     from .tools import CHECK_BRIDGE, register_fast_tools, run_home, vacuum_request, zh_home_request
@@ -629,6 +629,8 @@ async def run(settings, rig=None):  # pragma: no cover - the live service; parts
     directed = DirectedGate(follow_up, studio_classifier(b.fast_brain_url, b.fast_brain_token, summary=history.summary,
                                                           timeout_s=2.0),
                             lambda: (history.recent() or [None])[-1], live=live,
+                            classify_interruption=studio_classifier(b.fast_brain_url, b.fast_brain_token,
+                                                                    timeout_s=2.0, prompt=INTERRUPTED),
                             since_wake=lambda: gate.clock() - gate.last_wake)
     # tools go by whether the turn they answer was woken, not by the gate's flag when they happen to run
     turn_follow_up = lambda: directed.turn_follow_up  # noqa: E731
@@ -713,7 +715,7 @@ async def run(settings, rig=None):  # pragma: no cover - the live service; parts
                         studio_up=lambda: health.studio_up)
 
     context = LLMContext(messages=[{'role': 'system', 'content': SYSTEM}])
-    aggregators = LLMContextAggregatorPair(context, user_params=user_aggregator_params(settings))
+    aggregators = LLMContextAggregatorPair(context, user_params=user_aggregator_params(settings, said=lambda: live.said))
     hearing = HearingLog(b.hearing_dir, b.debug_keep)
     timer = Timer(path=b.state_dir/'timer.json')
     stt = make_stt(settings)
@@ -802,7 +804,10 @@ async def run(settings, rig=None):  # pragma: no cover - the live service; parts
                         on_turn=lambda: (gate.hold(), notice_turns.turn_started(not directed.turn_follow_up)), notes=lambda: notes_text(facts), recall=memory.recall,
                         now=datetime.now, bridges=(*BRIDGE.values(), *LOOK_BRIDGE.values(), *CHECK_BRIDGE.values())),
         watch=watch, llm=llm,
-        claim=ClaimGuard(on_event=lambda kind, msg: dash.emit('error', f'claim blocked: {msg}'), memory=True),
+        claim=ClaimGuard(on_event=lambda kind, msg: dash.emit('error', f'claim blocked: {msg}'), memory=True,
+                         short=lambda: short_reply(context),
+                         # a reply ending in a question listens for the answer, even with follow-up listening off
+                         on_question=lambda: gate.expect_reply(follow_up=True, reply=True)),
         tts=BilingualTTS(str(b.home/'models/kokoro-v1.0.int8.onnx'), str(b.home/'models/voices-v1.0.bin'),
                          voice_en=settings.voice_en, voice_zh=settings.voice_zh, speed=b.voice_speed,
                          on_speak=lambda text: (live.said.append(text), live.touch(), turn_recorder.said(text),
@@ -836,6 +841,7 @@ async def run(settings, rig=None):  # pragma: no cover - the live service; parts
         dash.emit('error', msg)
     parts.directed.on_error = on_gate_error
     parts.directed.on_overheard = gate.close_window
+    parts.directed.on_wait = gate.hold_on
 
     dash_server = None
     if settings.dashboard_port > 0:
