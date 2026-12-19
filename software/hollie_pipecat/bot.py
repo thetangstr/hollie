@@ -804,7 +804,7 @@ async def run(settings, rig=None):  # pragma: no cover - the live service; parts
         claim=ClaimGuard(on_event=lambda kind, msg: dash.emit('error', f'claim blocked: {msg}'), memory=True,
                          short=lambda: short_reply(context),
                          # a reply ending in a question listens for the answer, even with follow-up listening off
-                         on_question=lambda: gate.expect_reply(follow_up=True)),
+                         on_question=lambda: gate.expect_reply(follow_up=True, reply=True)),
         tts=BilingualTTS(str(b.home/'models/kokoro-v1.0.int8.onnx'), str(b.home/'models/voices-v1.0.bin'),
                          voice_en=settings.voice_en, voice_zh=settings.voice_zh, speed=b.voice_speed,
                          on_speak=lambda text: (live.said.append(text), live.touch(), turn_recorder.said(text),

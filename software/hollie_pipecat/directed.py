@@ -42,7 +42,7 @@ INTERRUPTED = (
     "asking her to wait, stop or explain, or a new question or request for her, even on a different topic. Say no if "
     "it is a TV, radio or video playing, a phone call, or people talking to each other. "
     "Reply with one word, yes or no.")
-INTERRUPTION_FRESH_S = 60.0  # the next speech this soon after someone stopped her is judged as their interruption
+INTERRUPTION_FRESH_S = 20.0  # the next speech this soon after someone stopped her is judged as their interruption
 # The wake-word model can miss a second "Hey Hollie": a greeting plus her name, or her name and a pause, at the start
 # of the transcript counts. ("Holly's mum is picking them up" does not.)
 NAMED = re.compile(r"^\W*(?:(?:sorry|excuse me)\W+)?"
@@ -177,6 +177,7 @@ class DirectedGate(FrameProcessor):
         if is_stop(frame.text) or route(frame.text).kind == 'stop':
             # "stop" is never judged: it must always get through. It carries this turn's own authority, so "don't
             # stop now, turn the heat up" heard without the wake word can't change the house (review, 2026-12-15).
+            self._interrupted_at = None
             self.last_follow_up = self.turn_follow_up = self.follow_up() and not bool(NAMED.match(frame.text))
             frame.hollie_follow_up = self.turn_follow_up
             await self.push_frame(frame, direction)

@@ -44,6 +44,7 @@ class WakeGate(FrameProcessor):
         self.listen_requested = self.stop_requested = False
         self._relisten = False
         self._relisten_follow_up = False
+        self._relisten_reply = False  # the question ended a reply (not a clarifying "Yes?")
         self.state, self.follow_up, self.user_speaking = 'idle', False, False
         self.vad_active = False  # the speech detector hears someone (it also runs while she speaks)
         self.window_ends = 0.0
@@ -75,6 +76,8 @@ class WakeGate(FrameProcessor):
             if self._relisten:
                 self._relisten = False
                 self.state, self.follow_up = 'listening', self._relisten_follow_up
+                if self._relisten_reply and self.on_reply_done is not None:
+                    self.on_reply_done()  # a reply that asked something is still a reply (the brain-health notice)
                 self.listen_ends = self.clock() + self.listen_s
             elif self.state == 'speaking':  # not after a wake word spoken over her: that turn stays woken
                 self._open_window()
@@ -112,10 +115,11 @@ class WakeGate(FrameProcessor):
             self.window_ends = float('-inf')
             self._expire()
 
-    def expect_reply(self, follow_up=False):
+    def expect_reply(self, follow_up=False, reply=False):
         """Listen after clarification, preserving whether the original speech had wake authority."""
         self._relisten = True
         self._relisten_follow_up = follow_up
+        self._relisten_reply = reply
         self.answered()  # she asked "Yes?"
 
     def hold(self):

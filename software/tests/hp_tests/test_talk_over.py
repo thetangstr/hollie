@@ -144,6 +144,16 @@ class EndOfHerReplyTests(unittest.IsolatedAsyncioTestCase):
                                  *loud(1, 3.0)])
         self.assertEqual(heard(down), [1.5])
 
+    async def test_a_reply_that_asks_something_still_counts_as_a_reply(self):
+        s, done = Script(), []
+        gate, p = setup(s, 'speaking', follow_up_s=0, on_reply_done=lambda: done.append(1))
+        gate.expect_reply(follow_up=True, reply=True)
+        await send(p, [at(BotStoppedSpeakingFrame(), 1.0)])
+        self.assertEqual((done, gate.state, gate.follow_up), ([1], 'listening', True))
+        gate.expect_reply(follow_up=True)  # "Yes?" is not a reply
+        await send(p, [at(BotStartedSpeakingFrame(), 2.0), at(BotStoppedSpeakingFrame(), 3.0)])
+        self.assertEqual(done, [1])
+
     async def test_follow_up_window_is_not_shortened(self):
         s = Script()
         gate, p = setup(s, 'speaking', follow_up_s=15)
@@ -233,7 +243,7 @@ class InterruptionJudgedTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.asked, self.followed), (['Actually, what about Friday?'], ['And Saturday?']))
 
     async def test_an_interruption_is_only_fresh_for_a_while(self):
-        await self.run_after(self.gate(), 'And tomorrow?', later=90.0)
+        await self.run_after(self.gate(), 'And tomorrow?', later=30.0)
         self.assertEqual((self.asked, self.followed), ([], ['And tomorrow?']))
 
 

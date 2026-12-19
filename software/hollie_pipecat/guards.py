@@ -438,7 +438,7 @@ class ClaimGuard(FrameProcessor):
                 await self._flush(final=False)
             return
         elif isinstance(frame, InterruptionFrame):
-            self.tool_called = False  # the response's end may never come
+            self.tool_called, self.last_said = False, ''  # the response's end may never come
         elif isinstance(frame, FunctionCallsStartedFrame):
             self.tool_called = True  # this response is a tool call; any words before it were not the answer
         elif isinstance(frame, LLMFullResponseEndFrame):
