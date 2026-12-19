@@ -338,8 +338,8 @@ def _translated(said, translate):
     return zh if ok else said
 
 
-def studio_translator(url, token='', timeout_s=2.5, opener=None):
-    """Translate a house line into spoken Mandarin with the Studio model. Hollie's own system prompt goes first, so the
+def studio_translator(url, token='', timeout_s=2.5, opener=None, what='home-device message', max_tokens=80):
+    """Translate a house line (or, with `what`, any line of hers) into spoken Mandarin with the Studio model. Hollie's own system prompt goes first, so the
     Studio's cached prompt prefix is reused (another system prompt would slow the next turn)."""
     from urllib.request import Request
     from hollie_assistant.fast_brain import FastBrain
@@ -347,9 +347,9 @@ def studio_translator(url, token='', timeout_s=2.5, opener=None):
     opener = opener or FastBrain(url, total_s=timeout_s, token=token).opener
 
     def translate(line):
-        body = {'model': 'default_model', 'max_tokens': 80, 'temperature': 0, 'messages': [
+        body = {'model': 'default_model', 'max_tokens': max_tokens, 'temperature': 0, 'messages': [
             {'role': 'system', 'content': SYSTEM},
-            {'role': 'user', 'content': 'Translate this home-device message into Simplified Chinese, faithfully and '
+            {'role': 'user', 'content': f'Translate this {what} into Simplified Chinese, faithfully and '
                                         'plainly: same meaning, no greeting, nothing added. For example "The kitchen '
                                         'display is paused." -> "厨房的屏幕暂停了。" Reply with only the translation.'
                                         '\n' + line}]}

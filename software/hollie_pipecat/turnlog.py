@@ -8,7 +8,7 @@ from pathlib import Path
 import time
 
 from pipecat.frames.frames import (BotStartedSpeakingFrame, FunctionCallsStartedFrame, InputAudioRawFrame,
-                                   LLMContextFrame, TranscriptionFrame)
+                                   LLMContextFrame, TranscriptionFrame, VADUserStoppedSpeakingFrame)
 from pipecat.processors.frame_processor import FrameProcessor
 
 REASONS = ('answered', 'handoff', 'timeout', 'gate_silent', 'gate_ask', 'fast_path')
@@ -38,14 +38,18 @@ class AnswerLog(FrameProcessor):
     def __init__(self, turns, follow_up, clock=time.monotonic, on_tool=None, **kwargs):
         super().__init__(**kwargs)
         self.turns, self.follow_up, self.clock, self.on_tool = turns, follow_up, clock, on_tool
-        self.pending = None  # [asked at, follow-up?, question, tool]
+        self.pending = None  # [asked at, follow-up?, question, tool, speech ended at]
+        self.spoke_until = None  # when the person's latest speech ended (the VAD's stop, less its silence wait)
 
     async def process_frame(self, frame, direction):
         await super().process_frame(frame, direction)
-        if isinstance(frame, LLMContextFrame):
+        if isinstance(frame, VADUserStoppedSpeakingFrame):
+            self.spoke_until = self.clock() - frame.stop_secs
+        elif isinstance(frame, LLMContextFrame):
             messages = frame.context.get_messages()
             if messages and messages[-1].get('role') == 'user':
-                self.pending = [self.clock(), self.follow_up(), messages[-1].get('content'), None]
+                self.pending = [self.clock(), self.follow_up(), messages[-1].get('content'), None, self.spoke_until]
+                self.spoke_until = None  # each stretch of speech times one question
         elif isinstance(frame, FunctionCallsStartedFrame):
             if frame.function_calls:
                 if self.pending:
@@ -54,10 +58,13 @@ class AnswerLog(FrameProcessor):
                     for call in frame.function_calls:
                         self.on_tool(call.function_name, getattr(call, 'arguments', None))
         elif isinstance(frame, BotStartedSpeakingFrame) and self.pending:
-            asked, follow_up, text, tool = self.pending
+            asked, follow_up, text, tool, spoke_until = self.pending
             self.pending = None
+            timings = {'llm_to_sound_s': round(self.clock() - asked, 2)}
+            if spoke_until is not None:  # what the person waits: speech detection and transcription included
+                timings['speech_to_sound_s'] = round(self.clock() - spoke_until, 2)
             self.turns.turn('follow_up' if follow_up else 'woken', tool, f'tool:{tool}' if tool else 'answered',
-                            follow_up, {'llm_to_sound_s': round(self.clock() - asked, 2)}, text=text)
+                            follow_up, timings, text=text)
         await self.push_frame(frame, direction)
 
 

@@ -153,3 +153,21 @@ class WantsDetailTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class MandarinAndShortTogetherTests(unittest.IsolatedAsyncioTestCase):
+    """A Mandarin question answered at length in English: cut short, said in Mandarin, and the kept question is
+    translated with the rest and still makes her listen for the answer."""
+
+    async def test_a_long_english_reply_to_a_mandarin_question(self):
+        seen, asked = [], []
+        guard = ClaimGuard(short=lambda: True, question_lang=lambda: 'zh', on_question=lambda: asked.append(1),
+                           translate=lambda text: seen.append(text) or '这个想法挺合理的。你说的新入口是哪一个？')
+        frames = [LLMFullResponseStartFrame(), *[LLMTextFrame(t) for t in stream(LONG_EN)], LLMFullResponseEndFrame()]
+        down, _ = await run_test(guard, frames_to_send=frames)
+        said = ''.join(f.text for f in down if isinstance(f, LLMTextFrame))
+        self.assertEqual(len(seen), 1)
+        self.assertNotIn('boring plumbing', seen[0])  # the cap applies before the translation
+        self.assertTrue(seen[0].rstrip().endswith('or something for businesses?'), seen[0])
+        self.assertEqual(said, '这个想法挺合理的。你说的新入口是哪一个？')
+        self.assertEqual(asked, [1])
