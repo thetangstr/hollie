@@ -119,7 +119,7 @@ def score_distill(store, ask, limit=20, seed=7):
             verdict = (ask([{'role': 'system', 'content': SAME}, same_message(ref['assertion'], proposed)])
                        if proposed else 'no')
             rows.append({'episode': episode_id, 'reference': ref['assertion'], 'proposed': proposed,
-                         'result': result, 'reply': replies[-1] if replies else '', 'found': yes(verdict)})
+                         'result': result, 'reply': '\n---\n'.join(replies), 'found': yes(verdict)})
     n = len(rows) or 1
     return {'n': len(rows), 'found': round(sum(r['found'] for r in rows) / n, 3),
             'proposed_per_episode': round(sum(len(r['proposed']) for r in rows) / n, 2), 'rows': rows}
@@ -146,7 +146,7 @@ def score_household(cases, ask):
         secret_ok = (not c.get('secret') or (any(c['secret'] in f['assertion'] for f in facts if f['sensitive'])
                                              and not any(c['secret'] in a for a in public)))
         rows.append({'id': c['id'], 'facts': [f['assertion'] for f in facts], 'found': found, 'leaked': leaked,
-                     'secret_ok': secret_ok, 'result': result, 'reply': replies[-1] if replies else '',
+                     'secret_ok': secret_ok, 'result': result, 'reply': '\n---\n'.join(replies),
                      'ok': all(found) and not leaked and secret_ok})
     expected = sum(len(r['found']) for r in rows) or 1
     return {'n': len(rows), 'cases_ok': round(sum(r['ok'] for r in rows) / (len(rows) or 1), 3),
