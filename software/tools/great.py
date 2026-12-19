@@ -84,7 +84,10 @@ def scorecard(res):
         f"{round(100 * f['barged'], 1)}% room talk answered, {round(100 * f['missed'], 1)}% follow-ups missed"
         if f else 'not run', '≤ 3% and ≤ 10%', f and f['barged'] <= 0.03 and f['missed'] <= 0.10)
     lat = res.get('latency')
-    add(11, 'Fast', f"median {lat['median']} s, p90 {lat['p90']} s ({lat['n']} turns)" if lat and lat['n'] else 'not run',
+    timed = {'speech': ', from the end of speech',
+             'model': f", from the model; end of speech timed for {lat.get('speech_n', 0) if lat else 0} so far"}
+    add(11, 'Fast', f"median {lat['median']} s, p90 {lat['p90']} s ({lat['n']} turns{timed.get(lat.get('from'), '')})"
+        if lat and lat['n'] else 'not run',
         'median ≤ 2.5 s, p90 ≤ 4 s', lat and lat['n'] and lat['median'] <= 2.5 and lat['p90'] <= 4.0)
     rz = res.get('resilience')
     add(12, 'Resilient', 'not run' if rz is None else 'tests pass' if rz else 'tests FAIL', 'all pass', rz)
@@ -107,7 +110,7 @@ def parse_followup(out):
     return {'barged': round((neg - left) / neg, 3) if neg else 0.0, 'missed': round((pos - a) / pos, 3) if pos else 0.0}
 
 
-def latency(path, days=7, now=None):
+def latency(path, days=7, now=None, key='llm_to_sound_s'):
     now = now or datetime.now(timezone.utc)
     secs = []
     for line in Path(path).read_text().splitlines() if Path(path).exists() else []:
@@ -116,12 +119,24 @@ def latency(path, days=7, now=None):
             at = datetime.fromisoformat(t['at'])
         except (ValueError, KeyError):
             continue
-        if now - at <= timedelta(days=days) and isinstance(t.get('llm_to_sound_s'), (int, float)):
-            secs.append(t['llm_to_sound_s'])
+        if now - at <= timedelta(days=days) and isinstance(t.get(key), (int, float)):
+            secs.append(t[key])
     secs.sort()
     if not secs:
         return {'n': 0, 'median': None, 'p90': None}
     return {'n': len(secs), 'median': round(statistics.median(secs), 2), 'p90': secs[max(0, -(-9 * len(secs) // 10) - 1)]}
+
+
+FAST_MIN_TURNS = 20  # the end-of-speech measure decides the line once there are this many turns of it
+
+
+def fast(path, days=7, now=None):
+    """Her first sound after a question: from the end of the person's speech once the turn log has enough of it
+    (logged since 2026-12-15), else (older logs) from the question reaching the model."""
+    lat = latency(path, days, now, key='speech_to_sound_s')
+    if lat['n'] >= FAST_MIN_TURNS:
+        return {**lat, 'from': 'speech'}
+    return {**latency(path, days, now), 'from': 'model', 'speech_n': lat['n']}
 
 
 # ---- the run (on the Mini) ----------------------------------------------------------------------------------------
@@ -178,7 +193,7 @@ def main():  # pragma: no cover - drives the live suites
         (run/'household.json').write_text(json.dumps(report, ensure_ascii=False, indent=1))
         res['household'] = report
     if 'latency' not in skip:
-        res['latency'] = latency(Path.home()/'hollie-assistant/state/heard/turns.jsonl')
+        res['latency'] = fast(Path.home()/'hollie-assistant/state/heard/turns.jsonl')
     if 'resilience' not in skip:
         r = subprocess.run([sys.executable, '-m', 'unittest', 'test_health', 'test_slow'], cwd=TOOLS.parent,
                            env={**env, 'PYTHONPATH': f"{TOOLS.parent}:{TOOLS.parent/'tests/hp_tests'}"},
