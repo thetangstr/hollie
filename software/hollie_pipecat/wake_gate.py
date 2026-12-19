@@ -76,7 +76,9 @@ class WakeGate(FrameProcessor):
                 self.listen_ends = self.clock() + self.listen_s
             elif self.state == 'speaking':  # not after a wake word spoken over her: that turn stays woken
                 self._open_window()
-                if self.on_reply_done is not None:
+                if self.user_speaking:  # someone talked over her and stopped her: hear them out, then sleep
+                    self.state, self.window_ends = 'follow_up', self.clock()
+                elif self.on_reply_done is not None:
                     self.on_reply_done()
         elif isinstance(frame, UserStartedSpeakingFrame):
             self.user_speaking, self.turn_started = True, self.clock()

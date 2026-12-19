@@ -349,20 +349,62 @@ SECRET_HELD = {'en': "That's private, so I won't say it out loud.", 'zh': '这�
 ZH_LEAD_IN = r'(?:不对|不是|等一下|等等|还有|然后|另外|那个|就是|我想|帮我|你帮我|请|那|嗯|呃)'
 
 
+# The model's notes to itself, which it sometimes writes as the reply ("The user is sharing... I should respond
+# warmly"; heard 2026-12-18). Hollie says "you", never "the user".
+NARRATION = re.compile(r"\b(?:the user(?:'s)? (?:is|was|wants|wanted|asked|asks|says|said|seems|has|just|might)"
+                       r"|i (?:should|need to|will) (?:respond|reply|answer|acknowledge)|my (?:response|reply) should)\b"
+                       r"|用户(?:在|想|问|说|是|刚)|我(?:应该|需要)(?:回答|回复|简短)", re.I)
+NARRATION_FALLBACK = {'en': 'Sorry, I lost my train of thought. Could you say that again?',
+                      'zh': '不好意思，我走神了，你能再说一遍吗？'}
+# About twelve seconds of speech: English is read at ~15 characters a second, Mandarin at ~4.5.
+SHORT_CHARS, ZH_WEIGHT = 180, 3.6
+DETAIL = re.compile(r"\b(?:how (?:do|can|should|would) (?:i|we|you)|how to|explain|walk me through|steps?|in detail|"
+                    r"details?|tell me more|more about|go on|keep going|all|every|everything|list|full)\b"
+                    r"|怎么(?:做|弄|办|用|操作|设置|才能)|如何|步骤|详细|具体|全部|所有|都告诉|多说|继续说", re.I)
+
+
+def wants_detail(question):
+    """The person asked for steps, an explanation, more, or everything: the reply may be as long as it needs."""
+    return bool(question) and bool(DETAIL.search(question))
+
+
+def last_question(context):
+    """The person's latest words in the conversation (text parts only), or ''."""
+    for m in reversed(context.get_messages()):
+        if m.get('role') == 'user':
+            c = m.get('content')
+            return c if isinstance(c, str) else ' '.join(p.get('text', '') for p in c or [] if isinstance(p, dict))
+    return ''
+
+
+def _speech_len(text):
+    return sum(ZH_WEIGHT if '\u4e00' <= c <= '\u9fff' else 1 for c in text.strip())
+
+
 class ClaimGuard(FrameProcessor):
     """After the LLM: holds the reply a sentence at a time; a sentence saying a house action was done (only
-    control_home does them, and its words don't pass through here) replaces the rest of the reply."""
+    control_home does them, and its words don't pass through here) replaces the rest of the reply. The model's notes
+    to itself are dropped. While short() is true (the person didn't ask for detail), the reply ends after about twelve
+    seconds of speech, at a sentence end, keeping a closing question."""
 
-    def __init__(self, on_event=None, memory=False, **kwargs):
+    def __init__(self, on_event=None, memory=False, short=None, **kwargs):
         super().__init__(**kwargs)
         self.on_event = on_event
         self.memory = memory  # she records every conversation: saying she remembers is true, not a promise to block
+        self.short = short  # () -> bool, asked as each reply starts; None: never shortened
         self.buffer, self.blocked = '', False
+        self._reset()
+
+    def _reset(self):
+        self.limit = None
+        self.spoken, self.said_any, self.capped, self.narrated, self.question = 0.0, False, False, '', None
 
     async def process_frame(self, frame, direction):
         await super().process_frame(frame, direction)
         if isinstance(frame, LLMFullResponseStartFrame):
             self.buffer, self.blocked = '', False
+            self._reset()
+            self.limit = SHORT_CHARS if self.short is not None and self.short() else None
         elif isinstance(frame, LLMTextFrame) and direction == FrameDirection.DOWNSTREAM:
             if not self.blocked:
                 self.buffer += frame.text
@@ -370,13 +412,39 @@ class ClaimGuard(FrameProcessor):
             return
         elif isinstance(frame, LLMFullResponseEndFrame):
             await self._flush(final=True)
+            await self._finish()
         await self.push_frame(frame, direction)
 
     async def _flush(self, final):
         cut = len(self.buffer) if final else max(self.buffer.rfind(c) for c in SENTENCE_END) + 1
         done, self.buffer = self.buffer[:cut], self.buffer[cut:]
-        if not done or self.blocked:
+        for sentence in re.split(r'(?<=[.!?。！？])', done):
+            if sentence.strip() and not self.blocked:
+                await self._sentence(sentence)
+
+    async def _finish(self):
+        if self.blocked:
             return
+        if self.question is not None:  # cut short: still hand the conversation back
+            await self.push_frame(LLMTextFrame(self.question))
+        elif self.narrated and not self.said_any:
+            lang = 'zh' if re.search(r'[\u4e00-\u9fff]', self.narrated) else 'en'
+            await self.push_frame(LLMTextFrame(NARRATION_FALLBACK[lang]))
+
+    async def _sentence(self, done):
+        if NARRATION.search(done):
+            self.narrated += done
+            if self.on_event is not None:
+                self.on_event('narration_dropped', done.strip()[:80])
+            return
+        size = _speech_len(done)
+        if self.limit is not None and (self.capped or (self.said_any and self.spoken + size > self.limit)):
+            self.capped = True  # once one sentence is left out, the rest is too: skipping one would make no sense
+            if done.rstrip().endswith(('?', '？')):
+                self.question = (' ' if not re.search(r'[\u4e00-\u9fff]', done) else '') + done.strip()
+            return
+        self.spoken += size
+        self.said_any = True
         if CLAIM.search(done) or (re.search(r'[\u4e00-\u9fff]', done)
                                   and any(zh_claim(x) for x in re.split(r'(?<=[。！？!?])', done) if x.strip())):
             self.blocked = True

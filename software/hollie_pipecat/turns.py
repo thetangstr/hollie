@@ -1,5 +1,6 @@
 """Turn taking: when Hollie is silent, a turn starts when the VAD hears speech (Pipecat's usual path, so no words
-are lost); while she is speaking, only a transcribed stop word starts one (and interrupts her). The end of a turn is decided by Smart Turn v3 on short VAD silences, with a silence fallback.
+are lost); while she is speaking, a voice that keeps going over her for TALK_OVER_S starts one and interrupts her (a cough
+doesn't; her echo, after the echo canceller, doesn't reach the detector), and so does a transcribed stop word. The end of a turn is decided by Smart Turn v3 on short VAD silences, with a silence fallback.
 The wake word interrupts her too, through the wake gate."""
 import asyncio
 import time
@@ -9,8 +10,8 @@ from pipecat.audio.turn.smart_turn.base_smart_turn import SmartTurnParams
 from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
 from pipecat.audio.vad.vad_analyzer import VADParams
 from pipecat.audio.vad.silero import SileroVADAnalyzer
-from pipecat.frames.frames import (BotStartedSpeakingFrame, BotStoppedSpeakingFrame, InterruptionFrame, TranscriptionFrame,
-                                   VADUserStartedSpeakingFrame, VADUserStoppedSpeakingFrame)
+from pipecat.frames.frames import (BotStartedSpeakingFrame, BotStoppedSpeakingFrame, InputAudioRawFrame, InterruptionFrame,
+                                   TranscriptionFrame, VADUserStartedSpeakingFrame, VADUserStoppedSpeakingFrame)
 from pipecat.turns.user_start.base_user_turn_start_strategy import BaseUserTurnStartStrategy
 from pipecat.turns.user_stop.turn_analyzer_user_turn_stop_strategy import TurnAnalyzerUserTurnStopStrategy
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
@@ -18,6 +19,9 @@ from pipecat.turns.user_turn_strategies import UserTurnStrategies
 from hollie_assistant.router import normalize
 
 STOP_WORDS = ('stop', '停', '停下', '别说了', '算了')
+# Seconds of microphone audio a voice must keep going over her, after the detector first hears it (itself 0.2 s
+# in), before she stops: a cough ends before the detector's own 0.25 s stop wait would let this through.
+TALK_OVER_S = 0.5
 _ENGLISH = re.compile(r'\b(' + '|'.join(w for w in STOP_WORDS if w.isascii()) + r')\b')
 
 
@@ -28,20 +32,31 @@ def is_stop(text):
 
 
 class StopWordStartStrategy(BaseUserTurnStartStrategy):
-    def __init__(self, **kwargs):
+    def __init__(self, talk_over_s=TALK_OVER_S, **kwargs):
         super().__init__(**kwargs)
+        self.talk_over_s = talk_over_s
         self._bot_speaking = False
+        self._over = None  # seconds of audio heard since a voice started over her, or None
 
     async def handle_user_turn_started(self):
-        self._bot_speaking = False
+        self._bot_speaking, self._over = False, None
 
     async def process_frame(self, frame):
         if isinstance(frame, BotStartedSpeakingFrame):
             self._bot_speaking = True
         elif isinstance(frame, BotStoppedSpeakingFrame):
-            self._bot_speaking = False
+            self._bot_speaking, self._over = False, None
         elif isinstance(frame, VADUserStartedSpeakingFrame) and not self._bot_speaking:
             await self.report_user_turn_started()
+        elif isinstance(frame, VADUserStartedSpeakingFrame):
+            self._over = 0.0  # someone over her: stop her if it keeps going
+        elif isinstance(frame, VADUserStoppedSpeakingFrame):
+            self._over = None
+        elif isinstance(frame, InputAudioRawFrame) and self._over is not None:
+            self._over += len(frame.audio) / (2 * frame.num_channels * frame.sample_rate)
+            if self._over >= self.talk_over_s:
+                self._over = None
+                await self.report_user_turn_started()
         elif isinstance(frame, TranscriptionFrame) and getattr(frame, 'hollie_barge_in', False) and frame.text.strip():
             # live mode, talking over her: a turn even if her stop reached us first (a second start is ignored)
             await self.report_user_turn_started()
