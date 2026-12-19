@@ -123,6 +123,7 @@ class LiveTools(FrameProcessor):
         self.bridges = frozenset(bridges)
         self.max_request_bytes = max_request_bytes
         self._live = None  # the data message this processor last inserted
+        self.question_lang = None  # 'zh' or 'en': the language of the question being answered
 
     def prepare_context(self, context):
         """Refresh tools and check the complete payload on either inference route."""
@@ -135,6 +136,8 @@ class LiveTools(FrameProcessor):
             if self.bridges:
                 messages = drop_unanswered(messages, self.bridges)
             question = messages[-1].get('content')
+            if isinstance(question, str):
+                self.question_lang = 'zh' if re.search(r'[一-鿿]', question) else 'en'
             parts = [now_line(self.now()) if self.now is not None else '', self.notes() if self.notes is not None else '',
                      self._memory_for(question)]
             text = '\n'.join(p for p in parts if p)
@@ -822,6 +825,11 @@ async def run(settings, rig=None):  # pragma: no cover - the live service; parts
             turns.turn('follow_up' if gate.follow_up else 'woken', None,
                        'gate_silent' if verdict == 'silent' else 'gate_ask', gate.follow_up, {}, text=text)
     parts.directed.on_verdict = on_verdict
+    parts.claim.question_lang = lambda: parts.tools.question_lang
+    if b.fast_brain_url:  # an English slip answering a Mandarin question is said in Mandarin (2026-12-15)
+        from .tools import studio_translator
+        parts.claim.translate = studio_translator(b.fast_brain_url, b.fast_brain_token, what='spoken reply',
+                                                  max_tokens=300, timeout_s=6.0)  # a whole reply
 
     def on_gate_error(msg):
         log.info('%s', msg)  # names the exception type only, never the words

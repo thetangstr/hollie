@@ -353,16 +353,20 @@ class ClaimGuard(FrameProcessor):
     """After the LLM: holds the reply a sentence at a time; a sentence saying a house action was done (only
     control_home does them, and its words don't pass through here) replaces the rest of the reply."""
 
-    def __init__(self, on_event=None, memory=False, **kwargs):
+    def __init__(self, on_event=None, memory=False, question_lang=None, translate=None, **kwargs):
         super().__init__(**kwargs)
         self.on_event = on_event
         self.memory = memory  # she records every conversation: saying she remembers is true, not a promise to block
+        self.question_lang = question_lang or (lambda: None)  # () -> 'zh', 'en' or None: the question being answered
+        self.translate = translate  # text -> Mandarin, for English answering a Mandarin question
         self.buffer, self.blocked = '', False
+        self.zh_turn, self.english = False, ''  # a Mandarin question; English held to be said in Mandarin
 
     async def process_frame(self, frame, direction):
         await super().process_frame(frame, direction)
         if isinstance(frame, LLMFullResponseStartFrame):
             self.buffer, self.blocked = '', False
+            self.zh_turn, self.english = self.question_lang() == 'zh', ''
         elif isinstance(frame, LLMTextFrame) and direction == FrameDirection.DOWNSTREAM:
             if not self.blocked:
                 self.buffer += frame.text
@@ -370,6 +374,7 @@ class ClaimGuard(FrameProcessor):
             return
         elif isinstance(frame, LLMFullResponseEndFrame):
             await self._flush(final=True)
+            await self._say_english()
         await self.push_frame(frame, direction)
 
     async def _flush(self, final):
@@ -377,18 +382,27 @@ class ClaimGuard(FrameProcessor):
         done, self.buffer = self.buffer[:cut], self.buffer[cut:]
         if not done or self.blocked:
             return
-        if CLAIM.search(done) or (re.search(r'[\u4e00-\u9fff]', done)
-                                  and any(zh_claim(x) for x in re.split(r'(?<=[。！？!?])', done) if x.strip())):
+        cjk = bool(re.search(r'[\u4e00-\u9fff]', done))
+        zh = cjk or self.zh_turn  # her stand-in lines follow the question, whatever the model wrote
+        if (self.zh_turn and (self.english or not cjk) and self.translate is not None and not CLAIM.search(done)
+                and not (cjk and any(zh_claim(x) for x in re.split(r'(?<=[。！？!?])', done) if x.strip()))
+                and not MEMORY_PROMISE.search(done) and not (self.memory and _secret(done))):
+            # 2026-12-15: "我妈妈几点到家？" was answered in English despite the prompt. From the first English
+            # sentence on, the reply is held and said in Mandarin in one go: whole, so "6 p.m." or "21.5" isn't cut,
+            # and once the model has finished, so the translation doesn't compete with it for the Studio.
+            self.english += done
+            return
+        await self._say_english()
+        if CLAIM.search(done) or (cjk and any(zh_claim(x) for x in re.split(r'(?<=[。！？!?])', done) if x.strip())):
             self.blocked = True
             if self.on_event is not None:
                 self.on_event('claim_blocked', done)
-            await self.push_frame(LLMTextFrame(ZH_UNCLEAR if re.search(r'[\u4e00-\u9fff]', done)
-                                               else PHRASES['home_unclear']))
+            await self.push_frame(LLMTextFrame(ZH_UNCLEAR if zh else PHRASES['home_unclear']))
         elif (MEMORY_PROMISE.search(done) and not self.memory) or (self.memory and _secret(done)):
             self.blocked = True
             if self.on_event is not None:
                 self.on_event('claim_blocked', _redact(done))
-            lang = 'zh' if re.search(r'[\u4e00-\u9fff]', done) else 'en'
+            lang = 'zh' if zh else 'en'
             if self.memory and MEMORY_PROMISE.search(done):  # "I'll remember the gate code is 4821": kept, never said
                 from .memory import PRIVATE
                 await self.push_frame(LLMTextFrame(PRIVATE[lang]))
@@ -398,6 +412,18 @@ class ClaimGuard(FrameProcessor):
                 await self.push_frame(LLMTextFrame(FACT_SAID[lang]['only']))
         else:
             await self.push_frame(LLMTextFrame(done))
+
+    async def _say_english(self):
+        """The held English, in Mandarin when the translation is Mandarin and claims nothing; else as it was."""
+        text, self.english = self.english, ''
+        if not text:
+            return
+        if len(re.findall(r'[A-Za-z]+', text)) >= 2:  # "OK." stays as it is
+            from .tools import _translated
+            zh = await asyncio.to_thread(_translated, text.strip(), self.translate)
+            if zh != text.strip() and not any(zh_claim(x) for x in re.split(r'(?<=[。！？!?])', zh) if x.strip()):
+                text = zh
+        await self.push_frame(LLMTextFrame(text))
 
 
 class FastPaths(FrameProcessor):
