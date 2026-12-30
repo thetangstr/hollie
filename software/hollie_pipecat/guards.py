@@ -550,7 +550,7 @@ class FastPaths(FrameProcessor):
     model. Calendar and camera questions go on to the model, which calls its tools."""
 
     def __init__(self, timer, on_event=None, vacuum=None, facts=None, live=None, wake_only=False, status=None,
-                 **kwargs):
+                 controls=None, **kwargs):
         super().__init__(**kwargs)
         self.timer, self.on_event = timer, on_event
         self.live = live  # LiveMode: "let's talk" starts a conversation, "bye" ends it
@@ -558,6 +558,7 @@ class FastPaths(FrameProcessor):
         self.vacuum = vacuum
         self.facts = facts  # (text, unwoken) -> reply or None: where household things are (facts.py)
         self.status = status  # (lang) -> spoken self health/status report (health.py)
+        self.controls = controls  # (text) -> (kind, reply) or None: volume, repeat, quiet mode, help (controls.py)
         self._speaking = False
         self.hold_s = 2.0  # a fragment ending in a comma ("不对，") waits this long for the rest of its sentence
         self._held, self._flush_task = None, None
@@ -619,6 +620,11 @@ class FastPaths(FrameProcessor):
             said = self.status(live_lang(frame.text))
             if self.on_event is not None:
                 self.on_event('status', said)
+            await self.push_frame(TTSSpeakFrame(said))
+        elif self.controls is not None and (ctrl := self.controls(frame.text)) is not None:
+            ctrl_kind, said = ctrl
+            if self.on_event is not None:
+                self.on_event(ctrl_kind, said)
             await self.push_frame(TTSSpeakFrame(said))
         elif kind == 'status':
             if self.on_event is not None:

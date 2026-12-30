@@ -5,6 +5,7 @@ of the main brain and an hourly test question to both feed this; the dashboard s
 she says it once per outage after her next reply. Probes return '' when fine, else an error kind ('down', 'auth'...).
 """
 import re
+import subprocess
 import threading
 
 from hollie_assistant.router import normalize
@@ -236,3 +237,47 @@ def health_report(health, *, house=None, calendar=None, wake_connected=True, liv
     elif len(details) > 2:
         tail = f"{tail}, {', '.join(details[1:-1])}, and {details[-1]}"
     return f'{brain} {tail}.'
+
+
+def mini_power_status():
+    """Parse macOS `pmset -g batt`. Returns ('ac', None, '') or ('battery', pct, state_str)."""
+    try:
+        out = subprocess.check_output(['pmset', '-g', 'batt'], text=True, timeout=3)
+    except Exception:
+        return ('unknown', None, '')
+    m = re.search(r'(\d{1,3})%;\s*([^;]+)', out)
+    if m:
+        pct, state = int(m.group(1)), m.group(2).strip().lower()
+        return ('battery', pct, state)
+    if 'AC Power' in out:
+        return ('ac', None, 'ac')
+    return ('unknown', None, '')
+
+
+def battery_report(house=None, power_fn=mini_power_status, lang='en'):
+    """Plain spoken summary of Hollie's own power/battery plus Home Assistant device batteries."""
+    kind, pct, state = power_fn() if power_fn is not None else ('unknown', None, '')
+    parts = []
+    if kind == 'battery' and pct is not None:
+        if lang == 'zh':
+            parts.append(f'我自己的电量是百分之{pct}')
+        else:
+            parts.append(f'My own battery is at {pct} percent' + (f' ({state})' if state else ''))
+    elif kind == 'ac':
+        parts.append('我正插着交流电源' if lang == 'zh' else "I'm plugged into AC power")
+
+    if house is not None:
+        try:
+            batts = house.batteries()
+        except Exception:
+            batts = []
+        if batts:
+            if lang == 'zh':
+                items = '，'.join(f'{name}百分之{val}' for name, val in batts)
+                parts.append(f'家里的设备电量：{items}')
+            else:
+                items = ', '.join(f'{name} is at {val} percent' for name, val in batts)
+                parts.append(f'Home devices: {items}')
+    if not parts:
+        return '目前没有检测到电池信息。' if lang == 'zh' else "I don't have any battery readings available right now."
+    return ('。'.join(parts) + '。') if lang == 'zh' else ('. '.join(parts) + '.')

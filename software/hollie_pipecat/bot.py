@@ -689,7 +689,12 @@ async def run(settings, rig=None):  # pragma: no cover - the live service; parts
     def status_report(lang='en'):
         return health_report(health, house=house, calendar=calendar, wake_connected=wake.sock is not None,
                              live_active=live.active, uptime_s=time.monotonic() - started_at, lang=lang)
-    register_fast_tools(llm, house, calendar, b, turn_follow_up, facts=facts, status=status_report)
+    from .arms import ArmController
+    from .controls import SelfControls
+    arms = ArmController()
+    timer = Timer(path=b.state_dir/'timer.json')
+    register_fast_tools(llm, house, calendar, b, turn_follow_up, facts=facts, status=status_report,
+                        timer=timer, arms=arms)
 
     async def say(text):
         await llm.push_frame(TTSSpeakFrame(text))
@@ -721,7 +726,6 @@ async def run(settings, rig=None):  # pragma: no cover - the live service; parts
     context = LLMContext(messages=[{'role': 'system', 'content': SYSTEM}])
     aggregators = LLMContextAggregatorPair(context, user_params=user_aggregator_params(settings, said=lambda: live.said))
     hearing = HearingLog(b.hearing_dir, b.debug_keep)
-    timer = Timer(path=b.state_dir/'timer.json')
     stt = make_stt(settings)
     turns = TurnLog(b.hearing_dir/'turns.jsonl', words=debug)
     stt.dump, stt.dump_dir = debug, b.hearing_dir/'segments'
@@ -794,13 +798,18 @@ async def run(settings, rig=None):  # pragma: no cover - the live service; parts
         # Authority arrived on this transcript, independent of later queued turns.
         return await asyncio.to_thread(run_home, house, text, args, unwoken)
 
+    last_spoken = ['']
+    bridges_set = set((*BRIDGE.values(), *LOOK_BRIDGE.values(), *CHECK_BRIDGE.values()))
+    controls = SelfControls(last_reply=lambda: last_spoken[0], mute_for=gate.mute_for, unmute=gate.unmute)
+
     parts = Parts(
         transport_in=transport.input(), recorder=recorder, gate=gate, stt=stt,
         record_only=RecordOnly(b.state_dir/'record-only', hearing, active=lambda: gate.state != 'idle'),
         directed=directed,
         fast_paths=FastPaths(timer, vacuum=vacuum_turn, facts=lambda text, unwoken: memory_turn(text, unwoken),
                             live=live, wake_only=gate.follow_up_s == 0, status=status_report,
-                            on_event=lambda kind, msg: (gate.stopped() if kind == 'stop' else gate.answered(),
+                            controls=controls.handle,
+                            on_event=lambda kind, msg: ((arms.stop(), gate.stopped()) if kind == 'stop' else gate.answered(),
                                                         dash.emit('tool', f'fast_path:{kind} {msg}', tool=kind))),
         user_agg=aggregators.user(), history=history,
         answers=AnswerLog(turns, turn_follow_up, on_tool=on_tool),
@@ -815,6 +824,7 @@ async def run(settings, rig=None):  # pragma: no cover - the live service; parts
         tts=BilingualTTS(str(b.home/'models/kokoro-v1.0.int8.onnx'), str(b.home/'models/voices-v1.0.bin'),
                          voice_en=settings.voice_en, voice_zh=settings.voice_zh, speed=b.voice_speed,
                          on_speak=lambda text: (live.said.append(text), live.touch(), turn_recorder.said(text),
+                                                last_spoken.__setitem__(0, text) if text not in bridges_set else None,
                                                 dash.emit('reply', text, text=text)),
                          on_error=lambda msg: dash.emit('error', msg)),
         transport_out=transport.output(), tap=SpeakerTap(reference), assistant_agg=aggregators.assistant())

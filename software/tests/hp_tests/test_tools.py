@@ -53,8 +53,9 @@ class PromptTests(unittest.TestCase):
         self.assertNotIn('control_home', names(None))
         self.assertNotIn('control_home', names(FakeHouse(ready=False)))
         self.assertIn('control_home', names(FakeHouse()))
-        self.assertEqual(set(names(None)), {'get_calendar', 'get_weather', 'arm_training_help', 'get_status', 'look',
-                                            'ask_big_brain', 'remember'})
+        self.assertEqual(set(names(None)), {'get_calendar', 'add_calendar_event', 'get_weather', 'shopping_list',
+                                            'house_check', 'daily_briefing', 'arm_training_help', 'get_status',
+                                            'control_arm', 'look', 'ask_big_brain', 'remember'})
 
 
 class HomeTests(unittest.TestCase):

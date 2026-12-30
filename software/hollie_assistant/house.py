@@ -291,3 +291,71 @@ class House:
             else:
                 said.append(f"The {n} {'are' if n.endswith('s') else 'is'} {e.get('state', 'unknown')}.")
         return ' '.join(said)
+
+    # --- Shopping list & read-only house/battery checks ---------------------------
+    def shopping_list(self, action, item='', entity_id='todo.shopping_list'):
+        """Manage Home Assistant's shopping list (list / add / remove)."""
+        act = str(action or 'list').strip().lower()
+        item = str(item or '').strip()
+        if act == 'list':
+            reply = self._call('/api/services/todo/get_items?return_response',
+                               {'entity_id': entity_id, 'status': 'needs_action'})
+            sr = reply.get('service_response') if isinstance(reply, dict) else None
+            bucket = sr.get(entity_id) if isinstance(sr, dict) else None
+            items = [str(x.get('summary', '')).strip() for x in (bucket or {}).get('items', [])
+                     if isinstance(x, dict) and str(x.get('summary', '')).strip()]
+            return items
+        if act == 'add':
+            if not item:
+                return None
+            self._call('/api/services/todo/add_item', {'entity_id': entity_id, 'item': item})
+            return item
+        if act in ('remove', 'complete', 'delete'):
+            if not item:
+                return None
+            self._call('/api/services/todo/remove_item', {'entity_id': entity_id, 'item': item})
+            return item
+        raise ValueError(f'unknown shopping_list action: {act}')
+
+    def house_check(self):
+        """Read-only snapshot of lights on, covers (garage), alarm panels, and locks. Never mutates state."""
+        all_states = self._call('/api/states')
+        lights_on, covers, alarms, locks = [], [], [], []
+        for e in all_states:
+            eid = str(e.get('entity_id', ''))
+            dom = eid.split('.', 1)[0]
+            state = str(e.get('state', 'unknown'))
+            name = str(e.get('attributes', {}).get('friendly_name') or eid)
+            if dom == 'light' and state == 'on' and not blocked(eid) and not blocked(name):
+                lights_on.append(name)
+            elif dom == 'cover':
+                covers.append((name, state))
+            elif dom == 'alarm_control_panel':
+                alarms.append((name, state))
+            elif dom == 'lock':
+                locks.append((name, state))
+        return {
+            'lights_on': sorted(lights_on),
+            'covers': sorted(covers),
+            'alarms': sorted(alarms),
+            'locks': sorted(locks),
+        }
+
+    def batteries(self):
+        """Read-only list of (friendly_name, percent_str) for Home Assistant battery level sensors."""
+        all_states = self._call('/api/states')
+        out = []
+        for e in all_states:
+            eid = str(e.get('entity_id', ''))
+            if not eid.startswith('sensor.') or 'battery' not in eid.lower():
+                continue
+            attrs = e.get('attributes') or {}
+            unit = str(attrs.get('unit_of_measurement') or '')
+            if attrs.get('device_class') != 'battery' and unit != '%':
+                continue
+            state = str(e.get('state', '')).strip()
+            if state in ('', 'unknown', 'unavailable'):
+                continue
+            name = str(attrs.get('friendly_name') or eid)
+            out.append((name, state))
+        return sorted(out)
