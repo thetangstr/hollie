@@ -317,6 +317,9 @@ class RegisterTests(unittest.IsolatedAsyncioTestCase):
         p_zh = Params(llm, {}, '你连上家里的设备了吗？')
         await llm.handlers['get_status'](p_zh)
         self.assertEqual(p_zh.results[0][0], 'live-status:zh')
+        p_arch = Params(llm, {'topic': 'architecture'}, 'explain your architecture')
+        await llm.handlers['get_status'](p_arch)
+        self.assertIn('Qwen3.5-9B', p_arch.results[0][0])
 
 
 class GroundedDeviceTests(unittest.TestCase):

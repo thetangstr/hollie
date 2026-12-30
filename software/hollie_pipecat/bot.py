@@ -490,7 +490,7 @@ async def run(settings, rig=None):  # pragma: no cover - the live service; parts
     b = settings.base
     for d in (b.state_dir, b.work_dir):
         d.mkdir(parents=True, exist_ok=True, mode=0o700)
-    from .health import BrainHealth, NoticeTurns, health_report
+    from .health import BrainHealth, NoticeTurns, architecture_report, health_report
     started_at = time.monotonic()
     health = BrainHealth(lambda: studio_probe(b.fast_brain_url), lambda: cloud_probe(b, usage),
                          check_studio=lambda: studio_answer_probe(b.fast_brain_url, b.fast_brain_token))
@@ -694,7 +694,8 @@ async def run(settings, rig=None):  # pragma: no cover - the live service; parts
     arms = ArmController()
     timer = Timer(path=b.state_dir/'timer.json')
     register_fast_tools(llm, house, calendar, b, turn_follow_up, facts=facts, status=status_report,
-                        timer=timer, arms=arms)
+                        timer=timer, arms=arms,
+                        architecture=lambda lang='en': architecture_report(stt_model=settings.stt_model, lang=lang))
 
     async def say(text):
         await llm.push_frame(TTSSpeakFrame(text))

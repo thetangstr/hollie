@@ -540,7 +540,7 @@ def _last_user_text(context):
 
 
 def register_fast_tools(llm, house, calendar, settings, follow_up, facts=None, status=None,
-                        timer=None, arms=None, power_fn=None):
+                        timer=None, arms=None, power_fn=None, architecture=None):
     async def control_home(params):
         said = await asyncio.to_thread(run_home, house, _last_user_text(params.context), params.arguments,
                                        follow_up(), allow_vacuum=False)
@@ -583,7 +583,12 @@ def register_fast_tools(llm, house, calendar, settings, follow_up, facts=None, s
     async def get_status(params):
         zh = bool(re.search(r'[一-鿿]', _last_user_text(params.context)))
         lang = 'zh' if zh else 'en'
-        text = status(lang) if status is not None else ('系统状态正常。' if zh else 'All systems look good.')
+        topic = str((params.arguments or {}).get('topic') or 'status').strip().lower()
+        if topic == 'architecture':
+            from .health import architecture_report
+            text = architecture(lang) if architecture is not None else architecture_report(lang=lang)
+        else:
+            text = status(lang) if status is not None else ('系统状态正常。' if zh else 'All systems look good.')
         await params.result_callback(text)
 
     async def add_calendar_event(params):

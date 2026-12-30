@@ -18,8 +18,9 @@ SYSTEM = ("You are Hollie, a friendly home robot that lives with a family. " + A
           "now. For any question about arm training, prep, camera locking, recording demos, keyboard controls or "
           "redoing episodes, Studio syncing or training, ACT, evaluating a policy, or how many demos are recorded, "
           "always call arm_training_help and answer only from what it returns: never guess commands, keys, or numbers. "
-          "For any question about your own system health, status, which brain you are using, or whether your brains, "
-          "home control, calendar, or wake word are connected, call get_status and answer only from what it returns. "
+          "For any question about your own system health, status, architecture, hardware, models, how you work, which "
+          "brain you are using, or whether your brains, home control, calendar, or wake word are connected, call "
+          "get_status (with topic='architecture' for architecture, hardware, or models) and answer only from what it returns. "
           "For shopping or grocery list requests (add, read, or remove items), call shopping_list. "
           "For a bedtime or whole-house check (lights left on, garage door, alarm status, or device and robot batteries), "
           "call house_check and answer only from what it returns (never claim to open the garage or disarm an alarm). "
@@ -97,8 +98,10 @@ TOOLS = [
           'policy evaluation, or recorded demo count.',
           {'topic': {'type': 'string', 'enum': ['all', 'prep', 'record', 'controls', 'train', 'eval', 'status'],
                      'description': 'Section of the guide to look up; use all if unsure.'}}, []),
-    _tool('get_status', "Check Hollie's own live health and status: main and backup brains, home control, calendar, "
-          'wake word, live mode, and uptime.', {}, []),
+    _tool('get_status', "Check Hollie's own live health and status (brains, home control, calendar, wake word, uptime), "
+          'or explain her real architecture, machines, models (Qwen3.5-9B, Gemini, Qwen3-ASR, Kokoro, Pipecat, SO-ARM101).',
+          {'topic': {'type': 'string', 'enum': ['status', 'architecture'],
+                     'description': "Use 'architecture' for questions about how Hollie works, her machines, pipeline, or models; otherwise 'status'."}}, []),
     _tool('control_arm', "Run a safe preset on Hollie's follower arm (wave, rest, stop) or check arm status.",
           {'action': {'type': 'string', 'enum': ['wave', 'rest', 'stop', 'status']}}, ['action']),
     _tool('look', 'Take a photo with the head camera and answer a question about what or who is in front of you now.',
