@@ -538,7 +538,7 @@ def _last_user_text(context):
     return ''
 
 
-def register_fast_tools(llm, house, calendar, settings, follow_up, facts=None):
+def register_fast_tools(llm, house, calendar, settings, follow_up, facts=None, status=None):
     async def control_home(params):
         said = await asyncio.to_thread(run_home, house, _last_user_text(params.context), params.arguments,
                                        follow_up(), allow_vacuum=False)
@@ -578,6 +578,12 @@ def register_fast_tools(llm, house, calendar, settings, follow_up, facts=None):
         text = await asyncio.to_thread(arm_training_context, topic)
         await params.result_callback(text)
 
+    async def get_status(params):
+        zh = bool(re.search(r'[一-鿿]', _last_user_text(params.context)))
+        lang = 'zh' if zh else 'en'
+        text = status(lang) if status is not None else ('系统状态正常。' if zh else 'All systems look good.')
+        await params.result_callback(text)
+
     async def remember(params):
         if facts is None:
             said = "I can't remember things yet."
@@ -592,3 +598,4 @@ def register_fast_tools(llm, house, calendar, settings, follow_up, facts=None):
     llm.register_function('get_weather', get_weather)
     llm.register_function('get_calendar', get_calendar)
     llm.register_function('arm_training_help', arm_training_help)
+    llm.register_function('get_status', get_status)

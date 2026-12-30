@@ -490,7 +490,8 @@ async def run(settings, rig=None):  # pragma: no cover - the live service; parts
     b = settings.base
     for d in (b.state_dir, b.work_dir):
         d.mkdir(parents=True, exist_ok=True, mode=0o700)
-    from .health import BrainHealth, NoticeTurns
+    from .health import BrainHealth, NoticeTurns, health_report
+    started_at = time.monotonic()
     health = BrainHealth(lambda: studio_probe(b.fast_brain_url), lambda: cloud_probe(b, usage),
                          check_studio=lambda: studio_answer_probe(b.fast_brain_url, b.fast_brain_token))
     notice_turns = NoticeTurns()
@@ -685,7 +686,10 @@ async def run(settings, rig=None):  # pragma: no cover - the live service; parts
         if drop:
             turn_recorder.discard()
         return said
-    register_fast_tools(llm, house, calendar, b, turn_follow_up, facts=facts)
+    def status_report(lang='en'):
+        return health_report(health, house=house, calendar=calendar, wake_connected=wake.sock is not None,
+                             live_active=live.active, uptime_s=time.monotonic() - started_at, lang=lang)
+    register_fast_tools(llm, house, calendar, b, turn_follow_up, facts=facts, status=status_report)
 
     async def say(text):
         await llm.push_frame(TTSSpeakFrame(text))
@@ -795,7 +799,7 @@ async def run(settings, rig=None):  # pragma: no cover - the live service; parts
         record_only=RecordOnly(b.state_dir/'record-only', hearing, active=lambda: gate.state != 'idle'),
         directed=directed,
         fast_paths=FastPaths(timer, vacuum=vacuum_turn, facts=lambda text, unwoken: memory_turn(text, unwoken),
-                            live=live, wake_only=gate.follow_up_s == 0,
+                            live=live, wake_only=gate.follow_up_s == 0, status=status_report,
                             on_event=lambda kind, msg: (gate.stopped() if kind == 'stop' else gate.answered(),
                                                         dash.emit('tool', f'fast_path:{kind} {msg}', tool=kind))),
         user_agg=aggregators.user(), history=history,

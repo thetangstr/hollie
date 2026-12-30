@@ -1,7 +1,7 @@
 """Both brains' health (2026-12-14: Antigravity was signed out on the Mini and nothing said so)."""
 import unittest
 
-from hollie_pipecat.health import NOTICE, BrainHealth, NoticeTurns
+from hollie_pipecat.health import NOTICE, BrainHealth, NoticeTurns, health_report, is_health_request
 
 
 class Probe:
@@ -115,3 +115,64 @@ class NoticeTurnsTests(unittest.TestCase):
                                                  "can't control the house right now.")
         self.assertEqual(NOTICE['cloud']['en'], "Heads up: my backup brain isn't working, so if my main brain goes "
                                                 "offline I won't be able to answer.")
+
+
+class HealthReportTests(unittest.TestCase):
+    def test_matches_explicit_health_and_status_requests(self):
+        for phrase in (
+            'status', 'Hollie, status check', 'Hey Hollie, health check', 'run a health check',
+            "what's your status?", 'check your status please', 'system status', 'diagnostics',
+            'are you healthy?', 'are your brains online?', 'is your main brain working?',
+            'which brain are you using right now?',
+            '状态', '状态检查', '系统状态', '健康检查', '自检', '做个自检',
+            '你现在状态怎么样？', '主脑在线吗？', '你现在用哪个大脑？',
+        ):
+            self.assertTrue(is_health_request(phrase), phrase)
+
+    def test_does_not_intercept_small_talk_or_other_status_queries(self):
+        for phrase in (
+            'how are you?', 'how are you doing?', 'are you there?', 'are you listening?',
+            'are you okay?', "what's up?", '你好吗', '你在吗',
+            "what's the status of the vacuum?", 'status of the deebot',
+            'arm training status', 'what is the weather?',
+        ):
+            self.assertFalse(is_health_request(phrase), phrase)
+
+    def test_report_all_up_en_and_zh(self):
+        h = BrainHealth(Probe(''), Probe(''))
+        house = type('H', (), {'ready': True, 'devices': {'Kitchen': [], 'Living': []}})()
+        en = health_report(h, house=house, calendar=object(), wake_connected=True, uptime_s=7200, lang='en')
+        self.assertIn('Both my main brain and backup brain are online.', en)
+        self.assertIn('home control is connected with 2 devices', en.lower())
+        self.assertIn('calendar is ready', en)
+        self.assertIn('up for 2 hours', en)
+
+        zh = health_report(h, house=house, calendar=object(), wake_connected=True, uptime_s=7200, lang='zh')
+        self.assertIn('主脑和备用大脑都在线', zh)
+        self.assertIn('共2个设备', zh)
+        self.assertIn('日历已连接', zh)
+        self.assertIn('已运行2小时', zh)
+
+    def test_report_studio_down_and_both_down(self):
+        h = BrainHealth(Probe('timeout'), Probe(''))
+        h.probe(), h.probe()
+        house = type('H', (), {'ready': True, 'devices': {'Kitchen': []}})()
+        en = health_report(h, house=house, wake_connected=False, lang='en')
+        self.assertIn('main brain is offline', en)
+        self.assertIn('backup brain', en)
+        self.assertIn("can't control the house", en)
+        self.assertIn('wake word detection is disconnected', en)
+
+        h2 = BrainHealth(Probe('down'), Probe('auth'))
+        h2.check(), h2.check()
+        both_en = health_report(h2, lang='en')
+        self.assertIn('Both my main brain and backup brain are offline', both_en)
+        both_zh = health_report(h2, lang='zh')
+        self.assertIn('主脑和备用大脑现在都离线了', both_zh)
+
+    def test_report_two_details_grammar(self):
+        h = BrainHealth(Probe(''), Probe(''))
+        house = type('H', (), {'ready': True, 'devices': {'A': []}})()
+        en = health_report(h, house=house, calendar=object(), lang='en')
+        self.assertNotIn(',  and', en)
+        self.assertIn('with 1 device and calendar is ready.', en)

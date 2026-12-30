@@ -18,6 +18,8 @@ SYSTEM = ("You are Hollie, a friendly home robot that lives with a family. " + A
           "now. For any question about arm training, prep, camera locking, recording demos, keyboard controls or "
           "redoing episodes, Studio syncing or training, ACT, evaluating a policy, or how many demos are recorded, "
           "always call arm_training_help and answer only from what it returns: never guess commands, keys, or numbers. "
+          "For any question about your own system health, status, which brain you are using, or whether your brains, "
+          "home control, calendar, or wake word are connected, call get_status and answer only from what it returns. "
           "Use control_home for any light, thermostat, TV, speaker or vacuum in any room; never decide yourself which "
           "devices exist. A Mandarin request is a house request just like an English one, with the device names from "
           "the list: 客厅 Living Room, 主卧 Master Bedroom, 客房 Guest Bedroom, 厨房 Kitchen, 走廊 Hallway, 前厅 Front "
@@ -74,6 +76,8 @@ TOOLS = [
           'policy evaluation, or recorded demo count.',
           {'topic': {'type': 'string', 'enum': ['all', 'prep', 'record', 'controls', 'train', 'eval', 'status'],
                      'description': 'Section of the guide to look up; use all if unsure.'}}, []),
+    _tool('get_status', "Check Hollie's own live health and status: main and backup brains, home control, calendar, "
+          'wake word, live mode, and uptime.', {}, []),
     _tool('look', 'Take a photo with the head camera and answer a question about what or who is in front of you now.',
           {'question': {'type': 'string'}}, ['question']),
     REMEMBER_TOOL,
