@@ -281,3 +281,26 @@ def battery_report(house=None, power_fn=mini_power_status, lang='en'):
     if not parts:
         return '目前没有检测到电池信息。' if lang == 'zh' else "I don't have any battery readings available right now."
     return ('。'.join(parts) + '。') if lang == 'zh' else ('. '.join(parts) + '.')
+
+
+def architecture_report(*, stt_model='Qwen3-ASR-0.6B', main_model='Qwen3.5-9B',
+                        backup_model='Gemini', tts_model='Kokoro', lang='en'):
+    """Accurate spoken summary of Hollie's real machines, models, and pipeline."""
+    stt_short = str(stt_model or 'Qwen3-ASR-0.6B').split('/')[-1]
+    if lang == 'zh':
+        return (
+            f'我跑在三台设备上：车上的M1 Mac mini负责听和说，用openWakeWord检测唤醒词、WebRTC AEC3消除回声、'
+            f'{stt_short}做语音转文字、{tts_model}做中英文语音合成，整条流水线用Pipecat串起来。'
+            f'我的主脑是局域网MacBook上用MLX跑的{main_model}，负责日常对话和工具调用；'
+            f'需要联网搜索、深度分析或主脑离线时，会切到云端的{backup_model}备用大脑。'
+            f'记忆存在本地SQLite数据库里，智能家居通过Home Assistant连接，机械臂用的是SO-ARM101配合LeRobot。'
+        )
+    return (
+        f'I run across three machines. On my cart, an M1 Mac mini handles hearing and speaking with a Pipecat pipeline: '
+        f'openWakeWord for the wake word, WebRTC AEC3 for echo cancellation, {stt_short} via MLX for speech-to-text, '
+        f'and {tts_model} for bilingual English and Mandarin voice. '
+        f'My main brain is {main_model} running locally via MLX on a MacBook over the LAN for fast conversation and tools, '
+        f'with {backup_model} in the cloud as my backup and web-search brain. '
+        f'Long-term memory lives locally in SQLite, home control goes through Home Assistant, and my follower arm is an '
+        f'SO-ARM101 driven through LeRobot.'
+    )

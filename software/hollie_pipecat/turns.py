@@ -22,7 +22,7 @@ from .live import barge_in
 STOP_WORDS = ('stop', '停', '停下', '别说了', '算了')
 # Seconds of microphone audio a voice must keep going over her, after the detector first hears it (itself 0.2 s
 # in), before she stops: a cough ends before the detector's own 0.25 s stop wait would let this through.
-TALK_OVER_S = 0.5
+TALK_OVER_S = 0.7
 _ENGLISH = re.compile(r'\b(' + '|'.join(w for w in STOP_WORDS if w.isascii()) + r')\b')
 
 

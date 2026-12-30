@@ -1,7 +1,8 @@
 """Both brains' health (2026-12-14: Antigravity was signed out on the Mini and nothing said so)."""
 import unittest
 
-from hollie_pipecat.health import NOTICE, BrainHealth, NoticeTurns, health_report, is_health_request
+from hollie_pipecat.health import (NOTICE, BrainHealth, NoticeTurns, architecture_report,
+                                   health_report, is_health_request)
 
 
 class Probe:
@@ -176,3 +177,11 @@ class HealthReportTests(unittest.TestCase):
         en = health_report(h, house=house, calendar=object(), lang='en')
         self.assertNotIn(',  and', en)
         self.assertIn('with 1 device and calendar is ready.', en)
+
+    def test_architecture_report_names_models_and_machines(self):
+        en = architecture_report(stt_model='mlx-community/Qwen3-ASR-0.6B-8bit', lang='en')
+        for token in ('M1 Mac mini', 'Pipecat', 'Qwen3-ASR-0.6B-8bit', 'Kokoro', 'Qwen3.5-9B', 'Gemini', 'SO-ARM101'):
+            self.assertIn(token, en)
+        zh = architecture_report(stt_model='mlx-community/Qwen3-ASR-0.6B-8bit', lang='zh')
+        for token in ('M1 Mac mini', 'Pipecat', 'Qwen3-ASR-0.6B-8bit', 'Kokoro', 'Qwen3.5-9B', 'Gemini', 'SO-ARM101'):
+            self.assertIn(token, zh)
