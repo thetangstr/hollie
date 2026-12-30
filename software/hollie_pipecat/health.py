@@ -4,7 +4,11 @@
 of the main brain and an hourly test question to both feed this; the dashboard shows it, the fallback reads it, and
 she says it once per outage after her next reply. Probes return '' when fine, else an error kind ('down', 'auth'...).
 """
+import re
+import subprocess
 import threading
+
+from hollie_assistant.router import normalize
 
 NOTICE = {
     'studio': {'en': "Heads up: my main brain is offline, so I'm using my backup and can't control the house right "
@@ -104,3 +108,176 @@ class NoticeTurns:
             return False
         self.pending = False
         return True
+
+
+_LEAD_EN = re.compile(r'^(?:(?:hey|hi|ok|okay|please|hollie|holly)\s+)+')
+_HEALTH_EN = re.compile(
+    r'^(?:'
+    r'(?:system\s+|self\s+|your\s+)?(?:status|health)(?:\s+(?:check|report))?'
+    r'|diagnostics?'
+    r'|(?:run|do|give\s+me)\s+(?:a\s+)?(?:system\s+|self\s+)?(?:health|status)\s+(?:check|report)'
+    r'|check\s+your\s+(?:own\s+)?(?:health|status|systems?|brains?)'
+    r'|(?:what(?:\'s| is)|how(?:\'s| is))\s+your\s+(?:current\s+)?(?:health|status|system\s+status)'
+    r'|are\s+you\s+healthy'
+    r'|are\s+your\s+(?:brains?|systems?)\s+(?:up|online|working|okay|ok|healthy)'
+    r'|is\s+your\s+(?:main|backup|local|cloud)\s+brain\s+(?:up|online|working|down|offline)'
+    r'|is\s+your\s+brain\s+(?:up|online|working|down|offline)'
+    r'|(?:which|what)\s+brain\s+are\s+you\s+(?:using|on|running\s+on)(?:\s+(?:right\s+)?now)?'
+    r')$'
+)
+_LEAD_ZH = re.compile(r'^(?:(?:嘿|嗨|喂|请问|请|帮我|麻烦你|hollie|holly)[，,\s]*)+', re.I)
+_HEALTH_ZH = re.compile(
+    r'^(?:'
+    r'(?:你的?)?(?:系统)?(?:状态|健康)(?:检查|报告)?'
+    r'|自检|(?:做|跑|来)(?:个|一下)?(?:自检|健康检查|状态检查)'
+    r'|(?:查|检查)一下(?:你的?)?(?:状态|健康|系统状态)'
+    r'|你(?:现在)?(?:的)?(?:系统)?状态(?:怎么样|如何|好吗|正常吗|是什么)'
+    r'|你(?:现在)?健康吗'
+    r'|(?:你的?)?(?:主脑|备用大脑|两个大脑|大脑)(?:现在)?(?:在线吗|正常吗|好用吗|工作吗|连上了吗|离线了吗)'
+    r'|你(?:现在)?(?:在)?用(?:哪个|什么)大脑'
+    r')$'
+)
+
+
+def is_health_request(text):
+    """Explicit self health-check / status queries (EN or ZH). Casual 'how are you' stays conversational."""
+    if not text or not text.strip():
+        return False
+    if re.search(r'[\u4e00-\u9fff]', text):
+        cleaned = _LEAD_ZH.sub('', text.strip()).strip(' ？?。！!，,')
+        return bool(_HEALTH_ZH.fullmatch(cleaned))
+    cleaned = _LEAD_EN.sub('', normalize(text))
+    cleaned = re.sub(r'\s+(?:right\s+now|now|please)$', '', cleaned)
+    return bool(_HEALTH_EN.fullmatch(cleaned))
+
+
+def _format_uptime(uptime_s, lang):
+    if uptime_s is None or uptime_s < 0:
+        return ''
+    mins = int(uptime_s // 60)
+    if mins < 60:
+        m = max(1, mins)
+        return f'已运行{m}分钟' if lang == 'zh' else f'up for {m} minute{"s" if m != 1 else ""}'
+    hours, rem = divmod(mins, 60)
+    if hours < 24:
+        if lang == 'zh':
+            return f'已运行{hours}小时{rem}分钟' if rem else f'已运行{hours}小时'
+        return f'up for {hours} hour{"s" if hours != 1 else ""}'
+    days, rem_h = divmod(hours, 24)
+    if lang == 'zh':
+        return f'已运行{days}天{rem_h}小时' if rem_h else f'已运行{days}天'
+    return f'up for {days} day{"s" if days != 1 else ""}'
+
+
+def health_report(health, *, house=None, calendar=None, wake_connected=True, live_active=False,
+                  uptime_s=None, lang='en'):
+    """Plain spoken summary of Hollie's own health and subsystems (no secrets, IPs, or markdown)."""
+    st = health.state() if health is not None else {'studio': 'up', 'studio_error': '', 'cloud': 'up', 'cloud_error': ''}
+    studio_up = st.get('studio') == 'up'
+    cloud_up = st.get('cloud') == 'up'
+
+    if lang == 'zh':
+        if studio_up and cloud_up:
+            brain = '系统正常，我的主脑和备用大脑都在线。'
+        elif not studio_up and cloud_up:
+            brain = '我的主脑离线了，现在正在用备用大脑。'
+        elif studio_up and not cloud_up:
+            brain = '我的主脑在线，但备用大脑现在用不了。'
+        else:
+            brain = '我的主脑和备用大脑现在都离线了，目前只能用计时器和基本指令。'
+        details = []
+        if house is not None:
+            if getattr(house, 'ready', False):
+                n = len(getattr(house, 'devices', {}) or {})
+                details.append(f'智能家居已连接，共{n}个设备' if studio_up else f'智能家居已连接{n}个设备，但主脑离线时暂时不能控制')
+            else:
+                details.append('智能家居未连接')
+        if calendar is not None:
+            details.append('日历已连接')
+        if not wake_connected:
+            details.append('唤醒词连接断开了')
+        if live_active:
+            details.append('连续对话模式开着')
+        up = _format_uptime(uptime_s, 'zh')
+        if up:
+            details.append(up)
+        return brain + ('，'.join(details) + '。' if details else '')
+
+    if studio_up and cloud_up:
+        brain = 'All systems look good. Both my main brain and backup brain are online.'
+    elif not studio_up and cloud_up:
+        brain = "My main brain is offline, so I'm using my backup brain right now."
+    elif studio_up and not cloud_up:
+        brain = "My main brain is online, but my backup brain isn't working right now."
+    else:
+        brain = "Both my main brain and backup brain are offline right now, so only timers and basic commands work."
+    details = []
+    if house is not None:
+        if getattr(house, 'ready', False):
+            n = len(getattr(house, 'devices', {}) or {})
+            details.append(f'home control is connected with {n} device{"s" if n != 1 else ""}'
+                           if studio_up else f'home control has {n} device{"s" if n != 1 else ""} loaded, '
+                           "though I can't control the house while my main brain is offline")
+        else:
+            details.append('home control is disconnected')
+    if calendar is not None:
+        details.append('calendar is ready')
+    if not wake_connected:
+        details.append('wake word detection is disconnected')
+    if live_active:
+        details.append('live conversation mode is on')
+    up = _format_uptime(uptime_s, 'en')
+    if up:
+        details.append(up)
+    if not details:
+        return brain
+    tail = details[0][0].upper() + details[0][1:]
+    if len(details) == 2:
+        tail = f'{tail} and {details[1]}'
+    elif len(details) > 2:
+        tail = f"{tail}, {', '.join(details[1:-1])}, and {details[-1]}"
+    return f'{brain} {tail}.'
+
+
+def mini_power_status():
+    """Parse macOS `pmset -g batt`. Returns ('ac', None, '') or ('battery', pct, state_str)."""
+    try:
+        out = subprocess.check_output(['pmset', '-g', 'batt'], text=True, timeout=3)
+    except Exception:
+        return ('unknown', None, '')
+    m = re.search(r'(\d{1,3})%;\s*([^;]+)', out)
+    if m:
+        pct, state = int(m.group(1)), m.group(2).strip().lower()
+        return ('battery', pct, state)
+    if 'AC Power' in out:
+        return ('ac', None, 'ac')
+    return ('unknown', None, '')
+
+
+def battery_report(house=None, power_fn=mini_power_status, lang='en'):
+    """Plain spoken summary of Hollie's own power/battery plus Home Assistant device batteries."""
+    kind, pct, state = power_fn() if power_fn is not None else ('unknown', None, '')
+    parts = []
+    if kind == 'battery' and pct is not None:
+        if lang == 'zh':
+            parts.append(f'我自己的电量是百分之{pct}')
+        else:
+            parts.append(f'My own battery is at {pct} percent' + (f' ({state})' if state else ''))
+    elif kind == 'ac':
+        parts.append('我正插着交流电源' if lang == 'zh' else "I'm plugged into AC power")
+
+    if house is not None:
+        try:
+            batts = house.batteries()
+        except Exception:
+            batts = []
+        if batts:
+            if lang == 'zh':
+                items = '，'.join(f'{name}百分之{val}' for name, val in batts)
+                parts.append(f'家里的设备电量：{items}')
+            else:
+                items = ', '.join(f'{name} is at {val} percent' for name, val in batts)
+                parts.append(f'Home devices: {items}')
+    if not parts:
+        return '目前没有检测到电池信息。' if lang == 'zh' else "I don't have any battery readings available right now."
+    return ('。'.join(parts) + '。') if lang == 'zh' else ('. '.join(parts) + '.')

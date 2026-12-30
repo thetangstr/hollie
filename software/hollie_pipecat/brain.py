@@ -13,11 +13,18 @@ SYSTEM = ("You are Hollie, a friendly home robot that lives with a family. " + A
           "'very well', 'sounds good', 'got it', or 'okay' (just reply lightly in a few words; never call a tool to "
           "define conversational remarks). If a request needs a tool, call ONLY the tool with no spoken words first. "
           "For any question about the calendar, plans, appointments or who is busy, call get_calendar and answer only "
-          "from what it returns. For weather, rain, temperature, what to wear, sunrise or sunset, call get_weather and "
+          "from what it returns. To add an event to the family calendar, call add_calendar_event. For weather, rain, temperature, what to wear, sunrise or sunset, call get_weather and "
           "answer only from what it returns. Use look only for questions about what or who is in front of you right "
           "now. For any question about arm training, prep, camera locking, recording demos, keyboard controls or "
           "redoing episodes, Studio syncing or training, ACT, evaluating a policy, or how many demos are recorded, "
           "always call arm_training_help and answer only from what it returns: never guess commands, keys, or numbers. "
+          "For any question about your own system health, status, which brain you are using, or whether your brains, "
+          "home control, calendar, or wake word are connected, call get_status and answer only from what it returns. "
+          "For shopping or grocery list requests (add, read, or remove items), call shopping_list. "
+          "For a bedtime or whole-house check (lights left on, garage door, alarm status, or device and robot batteries), "
+          "call house_check and answer only from what it returns (never claim to open the garage or disarm an alarm). "
+          "For a morning or daily briefing, call daily_briefing. "
+          "For moving, waving, resting, stopping, or checking your robot arm, call control_arm and never move it without the tool. "
           "Use control_home for any light, thermostat, TV, speaker or vacuum in any room; never decide yourself which "
           "devices exist. A Mandarin request is a house request just like an English one, with the device names from "
           "the list: 客厅 Living Room, 主卧 Master Bedroom, 客房 Guest Bedroom, 厨房 Kitchen, 走廊 Hallway, 前厅 Front "
@@ -67,13 +74,33 @@ TOOLS = [
            'detail': {'type': 'boolean', 'description': 'true only when the person asked to hear every event, the '
                       'rest, or more details'}},
           ['start']),
+    _tool('add_calendar_event', 'Add a new timed event to the family Google Calendar.',
+          {'title': {'type': 'string', 'description': 'Short event title'},
+           'date': {'type': 'string', 'description': "'today', 'tomorrow', a weekday name, or YYYY-MM-DD"},
+           'start_time': {'type': 'string', 'description': "Start time in 24h HH:MM format, e.g. '15:00'"},
+           'duration_minutes': {'type': 'integer', 'minimum': 15, 'maximum': 480,
+                                'description': 'Length in minutes (default 60)'}},
+          ['title', 'date', 'start_time']),
     _tool('get_weather', 'The weather now and for the next 7 days, with sunrise and sunset. At home unless a place '
           'is named.', {'place': {'type': 'string', 'description': "a town's name, only if the person named a town; leave out for home"}}, []),
+    _tool('shopping_list', 'Read, add to, or remove items from the household shopping list in Home Assistant.',
+          {'action': {'type': 'string', 'enum': ['list', 'add', 'remove']},
+           'item': {'type': 'string', 'description': 'Item name when adding or removing'}},
+          ['action']),
+    _tool('house_check', 'Read-only check of lights left on, garage door, alarm panels, locks, and robot/device batteries.',
+          {'scope': {'type': 'string', 'enum': ['all', 'lights', 'garage', 'alarm', 'batteries'],
+                     'description': 'What to check; default all.'}}, []),
+    _tool('daily_briefing', "One-shot daily briefing: today's weather, today's calendar, active timers, and any open garage.",
+          {}, []),
     _tool('arm_training_help', "Required for any question about Hollie's arm training: prep, camera locking, "
           'recording demos, keyboard controls or redoing/stopping episodes, syncing or training ACT on the Studio, '
           'policy evaluation, or recorded demo count.',
           {'topic': {'type': 'string', 'enum': ['all', 'prep', 'record', 'controls', 'train', 'eval', 'status'],
                      'description': 'Section of the guide to look up; use all if unsure.'}}, []),
+    _tool('get_status', "Check Hollie's own live health and status: main and backup brains, home control, calendar, "
+          'wake word, live mode, and uptime.', {}, []),
+    _tool('control_arm', "Run a safe preset on Hollie's follower arm (wave, rest, stop) or check arm status.",
+          {'action': {'type': 'string', 'enum': ['wave', 'rest', 'stop', 'status']}}, ['action']),
     _tool('look', 'Take a photo with the head camera and answer a question about what or who is in front of you now.',
           {'question': {'type': 'string'}}, ['question']),
     REMEMBER_TOOL,

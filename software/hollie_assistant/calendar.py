@@ -13,6 +13,9 @@ from .config import private_write
 
 SCOPES = frozenset(['https://www.googleapis.com/auth/calendar.events.readonly',
                     'https://www.googleapis.com/auth/calendar.calendarlist.readonly'])
+WRITE_SCOPES = frozenset(['https://www.googleapis.com/auth/calendar.events',
+                          'https://www.googleapis.com/auth/calendar.calendarlist.readonly'])
+ALLOWED_SCOPES = (SCOPES, WRITE_SCOPES)
 
 
 ALL='*'  # calendar_id meaning every calendar the account can read
@@ -52,7 +55,7 @@ class TokenSource:
         except (OSError,ValueError): raise CalendarError('calendar_not_authorized') from None
         scopes=data.get('scopes',[])
         if isinstance(scopes,str):scopes=scopes.split()
-        if set(scopes) != SCOPES:raise CalendarError('calendar_scope_mismatch')
+        if set(scopes) not in ALLOWED_SCOPES:raise CalendarError('calendar_scope_mismatch')
         if data.get('expires_at',0) > clock.time()+60 and data.get('access_token'):
             return data['access_token']
         try:
@@ -61,7 +64,7 @@ class TokenSource:
             req=Request('https://oauth2.googleapis.com/token',data=body,
                         headers={'Content-Type':'application/x-www-form-urlencoded'})
             with urlopen(req,timeout=8) as response:fresh=json.load(response)
-            if 'scope' in fresh and set(fresh['scope'].split()) != SCOPES:
+            if 'scope' in fresh and set(fresh['scope'].split()) not in ALLOWED_SCOPES:
                 raise CalendarError('calendar_scope_mismatch')
             data['access_token']=fresh['access_token']
             data['expires_at']=clock.time()+int(fresh['expires_in'])
@@ -131,6 +134,20 @@ class GoogleCalendarHTTP:
             with urlopen(req,timeout=8) as response:return json.load(response)
         except HTTPError as exc:
             raise CalendarError({401:'calendar_authorization_expired',403:'calendar_access_denied',
+                404:'calendar_not_found',429:'calendar_rate_limited'}.get(exc.code,'calendar_unavailable')) from None
+        except (URLError,TimeoutError,ValueError):raise CalendarError('calendar_unavailable') from None
+
+    def post(self,path,body):
+        if not (path.startswith('/calendars/') and path.endswith('/events')):
+            raise CalendarError('calendar_endpoint_denied')
+        req=Request('https://www.googleapis.com/calendar/v3'+path,
+            data=json.dumps(body).encode(),
+            headers={'Authorization':'Bearer '+self.tokens.access_token(),'Content-Type':'application/json'},
+            method='POST')
+        try:
+            with urlopen(req,timeout=8) as response:return json.load(response)
+        except HTTPError as exc:
+            raise CalendarError({401:'calendar_authorization_expired',403:'calendar_write_not_authorized',
                 404:'calendar_not_found',429:'calendar_rate_limited'}.get(exc.code,'calendar_unavailable')) from None
         except (URLError,TimeoutError,ValueError):raise CalendarError('calendar_unavailable') from None
 
@@ -204,6 +221,28 @@ class CalendarService:
                     'source_url':item.get('htmlLink',''),'recurrence_id':item.get('recurringEventId'),
                     'uid':item.get('iCalUID')}
                 yield clean
+
+    def create_event(self,calendar_id,summary,start_dt,end_dt,timezone_name):
+        """Create a timed event on the selected calendar (or 'primary' when selected_id is '*')."""
+        summary=str(summary or '').strip()[:240]
+        if not summary:
+            return {'ok':False,'error':'missing_title'}
+        post_fn=getattr(self.get,'post',None)
+        if post_fn is None:
+            return {'ok':False,'error':'calendar_write_not_supported'}
+        target='primary' if (not calendar_id or calendar_id==ALL) else calendar_id
+        body={
+            'summary':summary,
+            'start':{'dateTime':start_dt.isoformat(),'timeZone':timezone_name},
+            'end':{'dateTime':end_dt.isoformat(),'timeZone':timezone_name},
+        }
+        try:
+            created=post_fn('/calendars/'+quote(target,safe='')+'/events',body)
+            return {'ok':True,'id':str(created.get('id','')),'summary':str(created.get('summary',summary))}
+        except CalendarError as exc:
+            return {'ok':False,'error':str(exc)}
+        except Exception:
+            return {'ok':False,'error':'calendar_unavailable'}
 
 
 def calendar_tool(service,arguments,timezone_name):

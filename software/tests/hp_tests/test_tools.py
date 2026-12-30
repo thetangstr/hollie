@@ -53,8 +53,9 @@ class PromptTests(unittest.TestCase):
         self.assertNotIn('control_home', names(None))
         self.assertNotIn('control_home', names(FakeHouse(ready=False)))
         self.assertIn('control_home', names(FakeHouse()))
-        self.assertEqual(set(names(None)), {'get_calendar', 'get_weather', 'arm_training_help', 'look', 'ask_big_brain',
-                                            'remember'})
+        self.assertEqual(set(names(None)), {'get_calendar', 'add_calendar_event', 'get_weather', 'shopping_list',
+                                            'house_check', 'daily_briefing', 'arm_training_help', 'get_status',
+                                            'control_arm', 'look', 'ask_big_brain', 'remember'})
 
 
 class HomeTests(unittest.TestCase):
@@ -304,6 +305,18 @@ class RegisterTests(unittest.IsolatedAsyncioTestCase):
         await llm.handlers['arm_training_help'](p)
         self.assertIn('left arrow', p.results[0][0])
         self.assertTrue(p.results[0][1] is None or p.results[0][1].run_llm is not False)
+
+    async def test_get_status_tool_returns_live_report(self):
+        from hollie_pipecat.tools import register_fast_tools
+        llm = FakeLLM()
+        register_fast_tools(llm, None, None, ServiceSettings(), follow_up=lambda: False,
+                            status=lambda lang: f'live-status:{lang}')
+        p_en = Params(llm, {}, 'are you connected to Home Assistant?')
+        await llm.handlers['get_status'](p_en)
+        self.assertEqual(p_en.results[0][0], 'live-status:en')
+        p_zh = Params(llm, {}, '你连上家里的设备了吗？')
+        await llm.handlers['get_status'](p_zh)
+        self.assertEqual(p_zh.results[0][0], 'live-status:zh')
 
 
 class GroundedDeviceTests(unittest.TestCase):

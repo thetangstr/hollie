@@ -134,7 +134,9 @@ class WarmBrainTests(unittest.IsolatedAsyncioTestCase):
         context = bot.warm_context(None)
         self.assertEqual(context.get_messages()[0], {'role': 'system', 'content': SYSTEM})
         self.assertEqual([f.name for f in context.tools.standard_tools],
-                         ['get_calendar', 'get_weather', 'arm_training_help', 'look', 'remember', 'ask_big_brain'])
+                         ['get_calendar', 'add_calendar_event', 'get_weather', 'shopping_list', 'house_check',
+                          'daily_briefing', 'arm_training_help', 'get_status', 'control_arm', 'look', 'remember',
+                          'ask_big_brain'])
 
 
 class LogPolicyTests(unittest.TestCase):
@@ -163,7 +165,9 @@ class ToolSchemaTests(unittest.TestCase):
         from hollie_pipecat.brain import TOOLS
         schema = bot.to_tools_schema(TOOLS)
         self.assertEqual([f.name for f in schema.standard_tools],
-                         ['get_calendar', 'get_weather', 'arm_training_help', 'look', 'remember', 'ask_big_brain'])
+                         ['get_calendar', 'add_calendar_event', 'get_weather', 'shopping_list', 'house_check',
+                          'daily_briefing', 'arm_training_help', 'get_status', 'control_arm', 'look', 'remember',
+                          'ask_big_brain'])
         self.assertEqual(schema.standard_tools[0].required, ['start'])
 
 

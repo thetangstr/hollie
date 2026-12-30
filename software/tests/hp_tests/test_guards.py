@@ -223,6 +223,21 @@ class FastPathTests(unittest.IsolatedAsyncioTestCase):
         down = await self.run_paths('Hollie, are you there?')
         self.assertEqual([f.text for f in down if isinstance(f, TTSSpeakFrame)], [PHRASES['status_ok']])
 
+    async def test_health_check_fast_path(self):
+        class T:
+            def handle(self, t):
+                return 'Timer'
+        seen = []
+        fp = FastPaths(T(), status=lambda lang: (seen.append(lang), f'status:{lang}')[1])
+        down, _ = await run_test(fp, frames_to_send=[
+            TranscriptionFrame('Hey Hollie, health check.', '', ''),
+            TranscriptionFrame('状态检查', '', ''),
+            TranscriptionFrame('How are you?', '', ''),
+        ])
+        self.assertEqual([f.text for f in down if isinstance(f, TTSSpeakFrame)], ['status:en', 'status:zh'])
+        self.assertEqual([f.text for f in down if isinstance(f, TranscriptionFrame)], ['How are you?'])
+        self.assertEqual(seen, ['en', 'zh'])
+
     async def test_stop_interrupts_and_says_nothing(self):
         for text in ('Stop.', '别说了', 'Hollie stop', 'Hey Hollie, stop!', 'Hollie stop now'):
             down = await self.run_paths(text)

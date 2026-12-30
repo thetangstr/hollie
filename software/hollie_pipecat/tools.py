@@ -1,11 +1,12 @@
 """The fast brain's quick tools: house control (Hollie's own checked action) and the calendar (answered locally from
 the events, which stay inside the house)."""
 import asyncio
-from datetime import date, timedelta
+from datetime import date, datetime, time as dtime, timedelta
 import json
 from pathlib import Path
 import re
 import time
+from zoneinfo import ZoneInfo
 
 from pipecat.frames.frames import FunctionCallResultProperties, TTSSpeakFrame
 
@@ -538,7 +539,8 @@ def _last_user_text(context):
     return ''
 
 
-def register_fast_tools(llm, house, calendar, settings, follow_up, facts=None):
+def register_fast_tools(llm, house, calendar, settings, follow_up, facts=None, status=None,
+                        timer=None, arms=None, power_fn=None):
     async def control_home(params):
         said = await asyncio.to_thread(run_home, house, _last_user_text(params.context), params.arguments,
                                        follow_up(), allow_vacuum=False)
@@ -578,6 +580,166 @@ def register_fast_tools(llm, house, calendar, settings, follow_up, facts=None):
         text = await asyncio.to_thread(arm_training_context, topic)
         await params.result_callback(text)
 
+    async def get_status(params):
+        zh = bool(re.search(r'[一-鿿]', _last_user_text(params.context)))
+        lang = 'zh' if zh else 'en'
+        text = status(lang) if status is not None else ('系统状态正常。' if zh else 'All systems look good.')
+        await params.result_callback(text)
+
+    async def add_calendar_event(params):
+        zh = bool(re.search(r'[一-鿿]', _last_user_text(params.context)))
+        if follow_up():
+            said = '这个要先叫一声“Hey Hollie”。' if zh else 'Say "Hey Hollie" first to add a calendar event.'
+            await params.llm.push_frame(TTSSpeakFrame(said))
+            await params.result_callback(said, properties=FunctionCallResultProperties(run_llm=False))
+            return
+        if not settings.calendar_id or calendar is None:
+            said = PHRASES['calendar_unset']
+            await params.llm.push_frame(TTSSpeakFrame(said))
+            await params.result_callback(said, properties=FunctionCallResultProperties(run_llm=False))
+            return
+        args = params.arguments or {}
+        title = str(args.get('title') or '').strip()
+        day = resolve_start(args.get('date', 'today'), local_day(0, settings.timezone))
+        raw_time = str(args.get('start_time') or '').strip()
+        m = re.fullmatch(r'(\d{1,2}):(\d{2})', raw_time)
+        if not title or not m:
+            said = '请告诉我事件名称和开始时间。' if zh else 'Please tell me the event title and start time.'
+            await params.result_callback(said)
+            return
+        hour, minute = int(m.group(1)), int(m.group(2))
+        if not (0 <= hour <= 23 and 0 <= minute <= 59):
+            await params.result_callback('时间格式不对。' if zh else 'That start time does not look valid.')
+            return
+        dur = int(args.get('duration_minutes') or 60)
+        dur = max(15, min(480, dur))
+        zone = ZoneInfo(settings.timezone)
+        start_dt = datetime.combine(day, dtime(hour, minute), zone)
+        end_dt = start_dt + timedelta(minutes=dur)
+        res = await asyncio.to_thread(calendar.create_event, settings.calendar_id, title, start_dt, end_dt,
+                                      settings.timezone)
+        if res.get('ok'):
+            said = (f'已经把“{title}”添加到{day:%m月%d日}{hour:02d}:{minute:02d}的日历里了。' if zh
+                    else f'Added "{title}" to the calendar on {day:%A %B %d} at {start_dt:%I:%M %p}.'.replace(' 0', ' '))
+        elif res.get('error') == 'calendar_write_not_authorized':
+            said = ('我的日历目前只有只读权限，需要重新授权写入权限后才能添加日程。' if zh
+                    else 'My calendar access is read-only right now, so please re-authorize write access before I can add events.')
+        else:
+            said = '抱歉，我现在无法写入日历。' if zh else "Sorry, I couldn't add that to the calendar right now."
+        await params.llm.push_frame(TTSSpeakFrame(said))
+        await params.result_callback(said, properties=FunctionCallResultProperties(run_llm=False))
+
+    async def shopping_list(params):
+        zh = bool(re.search(r'[一-鿿]', _last_user_text(params.context)))
+        if house is None:
+            said = '智能家居还没连接，暂时用不了购物清单。' if zh else "Home Assistant isn't connected, so I can't reach the shopping list."
+            await params.result_callback(said)
+            return
+        args = params.arguments or {}
+        action = str(args.get('action') or 'list').strip().lower()
+        item = str(args.get('item') or '').strip()
+        try:
+            res = await asyncio.to_thread(house.shopping_list, action, item)
+        except Exception:
+            said = '抱歉，现在连不上购物清单。' if zh else "Sorry, I couldn't reach the shopping list right now."
+            await params.result_callback(said)
+            return
+        if action == 'list':
+            if not res:
+                said = '购物清单现在是空的。' if zh else 'Your shopping list is empty.'
+            elif zh:
+                said = f'购物清单上有：{ "、".join(res) }。'
+            else:
+                said = f"On your shopping list: {', '.join(res)}."
+        elif action == 'add':
+            said = (f'已把{res}加入购物清单。' if zh else f'Added {res} to your shopping list.') if res else (
+                '要加什么到购物清单？' if zh else 'What should I add to the shopping list?')
+        else:
+            said = (f'已把{res}从购物清单移除了。' if zh else f'Removed {res} from your shopping list.') if res else (
+                '要移除哪一项？' if zh else 'What should I remove from the shopping list?')
+        await params.llm.push_frame(TTSSpeakFrame(said))
+        await params.result_callback(said, properties=FunctionCallResultProperties(run_llm=False))
+
+    async def house_check(params):
+        from .health import battery_report, mini_power_status
+        zh = bool(re.search(r'[一-鿿]', _last_user_text(params.context)))
+        lang = 'zh' if zh else 'en'
+        scope = str((params.arguments or {}).get('scope') or 'all').strip().lower()
+        if scope == 'batteries':
+            text = await asyncio.to_thread(battery_report, house, power_fn or mini_power_status, lang)
+            await params.result_callback(text)
+            return
+        parts = []
+        if house is not None:
+            try:
+                snap = await asyncio.to_thread(house.house_check)
+            except Exception:
+                snap = None
+            if snap is not None:
+                if scope in ('all', 'lights'):
+                    on = snap['lights_on']
+                    if zh:
+                        parts.append(f'开着的灯有：{"、".join(on)}' if on else '所有灯都关着')
+                    else:
+                        parts.append(f"Lights on: {', '.join(on)}" if on else 'All lights are off')
+                if scope in ('all', 'garage') and snap['covers']:
+                    if zh:
+                        parts.append('，'.join(f'{n}是{s}' for n, s in snap['covers']))
+                    else:
+                        parts.append(', '.join(f'{n} is {s}' for n, s in snap['covers']))
+                if scope in ('all', 'alarm') and snap['alarms']:
+                    if zh:
+                        parts.append('，'.join(f'{n}状态是{s}' for n, s in snap['alarms']))
+                    else:
+                        parts.append(', '.join(f'{n} is {s.replace("_", " ")}' for n, s in snap['alarms']))
+                if scope == 'all' and snap['locks']:
+                    parts.append(', '.join(f'{n} is {s}' for n, s in snap['locks']))
+        if scope == 'all':
+            batt = await asyncio.to_thread(battery_report, house, power_fn or mini_power_status, lang)
+            parts.append(batt.rstrip('.。'))
+        if not parts:
+            text = '现在连不上智能家居。' if zh else "I can't reach Home Assistant right now."
+        else:
+            text = ('。'.join(parts) + '。') if zh else ('. '.join(parts) + '.')
+        await params.result_callback(text)
+
+    async def daily_briefing(params):
+        zh = bool(re.search(r'[一-鿿]', _last_user_text(params.context)))
+        lang = 'zh' if zh else 'en'
+        await _check(params)
+        today = local_day(0, settings.timezone)
+        sections = []
+        if settings.home_location:
+            w = await asyncio.to_thread(weather_context, settings.home_location, fetch_json, today, places)
+            sections.append(w)
+        if settings.calendar_id and calendar is not None:
+            c = await asyncio.to_thread(calendar_context, calendar, settings, 'today', 1, today, False)
+            sections.append(c)
+        if timer is not None:
+            tsum = timer.summary(lang)
+            if tsum:
+                sections.append(tsum)
+        if house is not None:
+            try:
+                snap = await asyncio.to_thread(house.house_check)
+                open_covers = [n for n, s in snap['covers'] if s != 'closed']
+                if open_covers:
+                    sections.append(f"Alert: {', '.join(open_covers)} currently open.")
+            except Exception:
+                pass
+        await params.result_callback('\n'.join(sections) or 'Nothing scheduled for today.')
+
+    async def control_arm(params):
+        zh = bool(re.search(r'[一-鿿]', _last_user_text(params.context)))
+        lang = 'zh' if zh else 'en'
+        action = str((params.arguments or {}).get('action') or 'status').strip().lower()
+        if arms is None:
+            said = '机械臂还没配置好。' if zh else "My arm controller isn't configured."
+        else:
+            said = await asyncio.to_thread(arms.run, action, not follow_up(), lang)
+        await params.llm.push_frame(TTSSpeakFrame(said))
+        await params.result_callback(said, properties=FunctionCallResultProperties(run_llm=False))
+
     async def remember(params):
         if facts is None:
             said = "I can't remember things yet."
@@ -591,4 +753,10 @@ def register_fast_tools(llm, house, calendar, settings, follow_up, facts=None):
     llm.register_function('remember', remember)
     llm.register_function('get_weather', get_weather)
     llm.register_function('get_calendar', get_calendar)
+    llm.register_function('add_calendar_event', add_calendar_event)
+    llm.register_function('shopping_list', shopping_list)
+    llm.register_function('house_check', house_check)
+    llm.register_function('daily_briefing', daily_briefing)
     llm.register_function('arm_training_help', arm_training_help)
+    llm.register_function('get_status', get_status)
+    llm.register_function('control_arm', control_arm)

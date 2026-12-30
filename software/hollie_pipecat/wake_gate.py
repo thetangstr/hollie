@@ -42,6 +42,7 @@ class WakeGate(FrameProcessor):
         self.hold_s, self.tool_hold_s = hold_s, tool_hold_s
         self.hold_until, self.tools_until, self.tools_running = 0.0, 0.0, 0
         self.listen_requested = self.stop_requested = False
+        self.mute_until = 0.0
         self._relisten = False
         self._relisten_follow_up = False
         self._relisten_reply = False  # the question ended a reply (not a clarifying "Yes?")
@@ -140,6 +141,16 @@ class WakeGate(FrameProcessor):
         listening window closing now is not "nothing heard"."""
         self._accepted = True
 
+    def mute_for(self, seconds):
+        """Quiet / DND mode: ignore spoken wake words until time expires or manual listen."""
+        self.mute_until = self.clock() + max(0.0, float(seconds))
+
+    def unmute(self):
+        self.mute_until = 0.0
+
+    def muted(self):
+        return self.clock() < self.mute_until
+
     def stopped(self):
         """Told to stop: asleep until the next wake word, with no follow-up window and no clarification (the room talk
         after "Hey Hollie, stop" became her next question). Like close_window, audio flows until the person stops
@@ -181,7 +192,9 @@ class WakeGate(FrameProcessor):
         detected = self.detect(frame.audio)
         manual = self.listen_requested
         self.listen_requested = False
-        woke = manual or (detected and self.clock() - self.last_wake >= self.refractory_s)
+        if manual:
+            self.mute_until = 0.0
+        woke = manual or (not self.muted() and detected and self.clock() - self.last_wake >= self.refractory_s)
         if self.state == 'idle':
             self._remember(frame)
         if woke:
